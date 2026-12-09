@@ -1,0 +1,404 @@
+"""Local development server and dnd.su importer for Pet Book."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from html.parser import HTMLParser
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+ROOT = Path(__file__).parent / "web"
+MAX_HTML = 2_000_000
+DICE_NOTATION = re.compile(r"(?<!\w)(?:\d+\s*[кКdD]\s*\d+|[кКdD]\d+)(?:\s*[+−-]\s*(?:\d+\s*[кКdD]\s*\d+|[кКdD]\d+|\d+))*(?!\w)")
+
+
+def normalize_dice_notation(text: str) -> str:
+    def compact(match: re.Match[str]) -> str:
+        value = re.sub(r"(\d)\s*[кКdD]\s*", r"\1к", match.group())
+        return re.sub(r"[кКdD]\s*", "к", value)
+    return DICE_NOTATION.sub(compact, text)
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, msg, headers, newurl):
+        raise ValueError("Сайт перенаправил запрос. Откройте конечную ссылку и повторите импорт")
+
+
+class PageText(HTMLParser):
+    """Keep useful headings and text without depending on the site's CSS classes."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.blocks: list[tuple[str, str]] = []
+        self.rich_blocks: list[str] = []
+        self.names: dict[int, str] = {}
+        self.buffer: list[str] = []
+        self.active_tag: str | None = None
+        self.hidden = 0
+        self.sup_depth = 0
+        self.inline_tags: list[tuple[str, bool]] = []
+        self.name_parts: list[str] = []
+        self.name_active = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in {"script", "style", "nav", "footer", "noscript"}:
+            self.hidden += 1
+        if self.hidden:
+            return
+        if tag in {"h1", "h2", "h3", "h4", "p", "li", "td"}:
+            self._flush()
+            self.active_tag = tag
+        if self.active_tag == "p" and tag in {"span", "strong", "i", "em"}:
+            classes = dict(attrs).get("class", "") or ""
+            is_name = (tag == "span" and ("__feature-name" in classes or "__monster-attack__name" in classes or "__monster-reaction__name" in classes)) or (tag == "strong" and not "".join(self.buffer).strip())
+            is_emphasis = tag in {"i", "em"} or (tag == "span" and ("__monster-attack__roll" in classes or "__monster-attack__piece" in classes))
+            self.inline_tags.append((tag, is_emphasis))
+            if is_name:
+                self.name_active = True
+            if is_emphasis:
+                self.buffer.append("\ufff0")
+        if tag == "sup":
+            self.sup_depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in {"script", "style", "nav", "footer", "noscript"}:
+            self.hidden = max(0, self.hidden - 1)
+            return
+        if tag == "sup":
+            self.sup_depth = max(0, self.sup_depth - 1)
+        if self.active_tag == "p" and tag in {"span", "strong", "i", "em"}:
+            for index in range(len(self.inline_tags) - 1, -1, -1):
+                inline_tag, is_emphasis = self.inline_tags[index]
+                if inline_tag == tag:
+                    del self.inline_tags[index]
+                    if is_emphasis:
+                        self.buffer.append("\ufff1")
+                    break
+            if tag in {"span", "strong"} and self.name_active:
+                self.name_active = False
+        if tag == self.active_tag:
+            self._flush()
+
+    def handle_data(self, data: str) -> None:
+        if self.sup_depth and data.strip() == "?":
+            if self.active_tag == "li" and "".join(self.buffer).strip().startswith("Иммунитет"):
+                self.buffer.append("?")
+            return
+        if not self.hidden and self.active_tag:
+            self.buffer.append(data)
+            if self.name_active:
+                self.name_parts.append(data)
+
+    def _flush(self) -> None:
+        raw = " ".join(self.buffer)
+        value = re.sub(r"\s+", " ", raw.replace("\ufff0", "").replace("\ufff1", "")).strip()
+        rich = re.sub(r"\s+", " ", raw).replace("\ufff0", "\n*").replace("\ufff1", "*")
+        value = normalize_dice_notation(re.sub(r"\s+([,;:.])", r"\1", value))
+        rich = re.sub(r" *\n *", "\n", rich)
+        rich = re.sub(r"\* +", "*", re.sub(r" +\*", "*", rich))
+        rich = normalize_dice_notation(re.sub(r"\s+([,;:.])", r"\1", rich).strip())
+        if value and self.active_tag:
+            if self.name_parts:
+                self.names[len(self.blocks)] = normalize_dice_notation(re.sub(r"\s+", " ", " ".join(self.name_parts)).strip())
+            self.blocks.append((self.active_tag, value))
+            self.rich_blocks.append(rich)
+        self.buffer = []
+        self.active_tag = None
+        self.inline_tags = []
+        self.name_parts = []
+        self.name_active = False
+
+
+def parse_speeds(value: str) -> tuple[dict, list[str]]:
+    speeds: dict[str, dict] = {}
+    leftovers: list[str] = []
+    names = {"плавания": "swim", "плавание": "swim", "лазания": "climb", "лазание": "climb",
+             "полёта": "fly", "полета": "fly", "полёт": "fly", "полет": "fly",
+             "копания": "burrow", "копание": "burrow", "рытья": "burrow", "рытьё": "burrow", "рытье": "burrow",
+             "ходьба": "walk", "ходьбы": "walk"}
+    for piece in value.split(","):
+        piece = piece.strip()
+        if not piece:
+            continue
+        match = re.search(r"(\d+)\s*(?:футов|фута|фут|фт\.?)(?:\b|$)", piece, flags=re.IGNORECASE)
+        if not match:
+            leftovers.append(piece)
+            continue
+        prefix = piece[:match.start()].strip().casefold()
+        kind = "walk" if not prefix else names.get(prefix)
+        if not kind or kind in speeds:
+            leftovers.append(piece)
+            continue
+        note = piece[match.end():].strip(" .;()")
+        speeds[kind] = {"value": int(match.group(1)), "note": note}
+    return speeds, leftovers
+
+
+def parse_defense_items(value: str) -> list[str]:
+    return [part.strip(" .") for part in re.split(r"[,;]", value) if part.strip(" .?")]
+
+
+def split_immunities(value: str, label: str = "Иммунитеты") -> tuple[list[str], list[str]]:
+    damage, conditions = [], []
+    for item in parse_defense_items(value):
+        is_condition = "состояни" in label.casefold() or ("к урону" not in label.casefold() and "?" in item)
+        clean = item.replace("?", "").strip()
+        if clean:
+            (conditions if is_condition else damage).append(clean)
+    return damage, conditions
+
+
+def plain_initiative(value: str, bonus: str) -> bool:
+    match = re.fullmatch(r"\s*([+-]?\d+)\s*(?:\(\s*(\d+)\s*\))?\s*", value)
+    return bool(match and int(match.group(1)) == int(bonus)
+                and (match.group(2) is None or int(match.group(2)) == 10 + int(bonus)))
+
+
+SPELL_SLOT_TERM = r"уровн[яею]?\s+(?:ячейки\s+)?заклинания|уровень\s+(?:ячейки\s+)?заклинания|уровень\s+ячейки"
+
+
+def parse_ac_metric(label: str, detail: str) -> tuple[dict, int | None]:
+    head = detail.split(" (", 1)[0].strip()
+    expr = re.sub(rf"\b(?:{SPELL_SLOT_TERM})\b", "[SLOT]", head, flags=re.IGNORECASE)
+    expr = re.sub(r"\s+", " ", expr).replace("−", "-").strip()
+    if "[SLOT]" in expr and re.fullmatch(r"[\d+\-*/()\s\[\]SLOT]+", expr):
+        return {"icon": "♜", "label": label, "formula": expr, "value": "", "note": ""}, 1
+    return {"icon": "♜", "label": label, "value": head[:24], "note": ""}, None
+
+
+def parse_hp_metric(label: str, detail: str) -> tuple[dict, int | None]:
+    match = re.match(
+        r"^\s*(\d+)\s*(?:\([^)]*\))?\s*\+\s*(\d+)\s+за\s+каждый\s+уровень\s+(?:ячейки\s+)?(?:заклинания\s*)?(?:(?:выше|сверх)\s+(\d+)(?:-\w+)?)?",
+        detail,
+        flags=re.IGNORECASE,
+    )
+    if match:
+        base, per_level = int(match.group(1)), int(match.group(2))
+        if match.group(3):
+            above = int(match.group(3))
+            return {"icon": "♡", "label": label, "formula": f"{base} + {per_level} * max(0, [SLOT] - {above})", "value": "", "note": ""}, above
+        return {"icon": "♡", "label": label, "formula": f"{base} + {per_level} * [SLOT]", "value": "", "note": ""}, 1
+    return {"icon": "♡", "label": label, "value": detail.split(" (")[0][:24], "note": ""}, None
+
+
+def parse_ability_rolls(description: str) -> tuple[list[dict], bool]:
+    rolls: list[dict] = []
+    uses_slot = False
+    if re.search(r"ваш\s+модификатор\s+(?:броска\s+)?атаки\s+заклинанием", description, flags=re.IGNORECASE):
+        rolls.append({"label": "На попадание", "formula": "1d20 + [CHAR]"})
+    dmg_pattern = re.compile(
+        rf"(\d+\s*[кКdD]\s*\d+(?:\s*[+−-]\s*\d+)*)\s*\+\s*(?:(половина|половину)\s+({SPELL_SLOT_TERM})|({SPELL_SLOT_TERM}))",
+        flags=re.IGNORECASE,
+    )
+    for match in dmg_pattern.finditer(description):
+        dice_part = re.sub(r"\s*([+−-])\s*", lambda m: " - " if m.group(1) in "−-" else " + ", match.group(1).strip())
+        dice_part = re.sub(r"\s*[кКdD]\s*", "d", dice_part)
+        slot_part = "floor([SLOT] / 2)" if match.group(2) else "[SLOT]"
+        rolls.append({"label": "На урон", "formula": f"{dice_part} + {slot_part}"})
+        uses_slot = True
+    return rolls, uses_slot
+
+
+def parse_creature(html: str, source_url: str) -> dict:
+    parser = PageText()
+    parser.feed(html)
+    parser._flush()
+    blocks = parser.blocks
+    title = next((value for tag, value in blocks if tag in {"h1", "h2"} and "[" in value and "]" in value), None)
+    if not title:
+        title = next((value for tag, value in blocks if tag == "h2" and value not in {"DnD.su", "Бестиарий"}), "Существо")
+    title = re.sub(r"\s*/\s*Бестиарий.*$", "", title).strip()
+    bracketed = re.findall(r"\[([^]]+)\]", title)
+    name = re.sub(r"\s*\[[^]]+\]", "", title).strip()
+    subtitle = bracketed[-1] if bracketed else ""
+    labels = ("Класс Защиты", "Класс Доспеха", "Хиты", "Скорость", "Инициатива")
+    details: list[dict] = []
+    sections: list[dict] = []
+    current: dict | None = None
+    summary = ""
+    stats: list[dict] = []
+    metrics: list[dict] = []
+    slot_levels: list[int] = []
+    for index, (tag, value) in enumerate(blocks):
+        if value == title or value == name or value in {"Бестиарий", "DnD.su"}:
+            continue
+        if tag in {"h2", "h3"} and value in {"Особенности", "Действия", "Бонусные действия", "Реакции", "Легендарные действия"}:
+            current = {"id": "", "title": value, "kind": "cards", "items": []}
+            sections.append(current)
+            continue
+        if tag in {"h1", "h2", "h3"}:
+            current = None
+            continue
+        if current and tag == "p":
+            heading = parser.names.get(index, "")
+            if heading and value.startswith(heading):
+                description = parser.rich_blocks[index][len(heading):].lstrip(" .").strip()
+                separator = True
+            else:
+                heading, separator, description = value.partition(" . ")
+                if not separator:
+                    heading, separator, description = value.partition(". ")
+            if separator:
+                tag_match = re.search(r"\((только [^)]+)\)", heading, flags=re.IGNORECASE)
+                usage_match = re.search(r"\((\d+)\s*/\s*день[^)]*\)", heading, flags=re.IGNORECASE)
+                title_text = re.sub(r"\s*\((?:только [^)]+|\d+\s*/\s*день[^)]*)\)", "", heading, flags=re.IGNORECASE).strip()
+                tags = [match for match in (tag_match.group(1) if tag_match else "", usage_match.group(0)[1:-1] if usage_match else "") if match]
+                ability = {"id": "", "title": title_text, "description": description.strip(), "tag": " · ".join(tags), "rolls": []}
+                if usage_match:
+                    ability["usesMax"] = int(usage_match.group(1))
+                    ability["usesRemaining"] = ability["usesMax"]
+                current["items"].append(ability)
+            elif current["items"]:
+                current["items"][-1]["description"] += "\n" + value
+            continue
+        if tag == "li" and not summary and re.match(r"^(Крошечный|Маленький|Средний|Большой|Огромный|Громадный)\b", value):
+            summary = value.replace(" ? ", " ")
+        if tag == "li" and "мод спас бросок" in value:
+            stats = [{"label": key, "score": int(score), "mod": int(mod), "save": int(save)}
+                     for key, score, mod, save in re.findall(r"(СИЛ|ЛОВ|ТЕЛ|ИНТ|МДР|ХАР)\s+(\d+)\s+([+-]\d+)\s+([+-]\d+)", value)]
+        if tag in {"li", "p", "td"}:
+            for label in labels + ("Навыки", "Иммунитеты к состояниям", "Иммунитеты к состоянию", "Иммунитеты к урону", "Иммунитет к состояниям", "Иммунитет к состоянию", "Иммунитет к урону", "Иммунитеты", "Иммунитет", "Уязвимости к урону", "Уязвимость к урону", "Уязвимости", "Уязвимость", "Чувства", "Языки", "Опасность", "Сопротивления урону", "Сопротивление к урону", "Сопротивление урону"):
+                if value.startswith(label) and len(value) > len(label):
+                    detail = value[len(label):].strip(" :—–")
+                    if label == "Класс Защиты" and " Инициатива " in detail:
+                        detail, initiative = detail.split(" Инициатива ", 1)
+                        details.append({"label": "Инициатива", "value": initiative})
+                        bonus = re.match(r"[+-]?\d+", initiative)
+                        if bonus:
+                            metrics.append({"icon": "ϟ", "label": "Инициатива", "value": bonus.group(), "note": ""})
+                    details.append({"label": label, "value": detail})
+                    if label in {"Класс Защиты", "Класс Доспеха"}:
+                        metric, min_slot = parse_ac_metric(label, detail)
+                        metrics.append(metric)
+                        if min_slot is not None:
+                            slot_levels.append(min_slot)
+                    elif label == "Хиты":
+                        metric, min_slot = parse_hp_metric(label, detail)
+                        metrics.append(metric)
+                        if min_slot is not None:
+                            slot_levels.append(min_slot)
+                    elif label == "Инициатива":
+                        bonus = re.match(r"[+-]?\d+", detail)
+                        if bonus:
+                            metrics.append({"icon": "ϟ", "label": label, "value": bonus.group(), "note": ""})
+                    break
+    metric_values = {(metric["label"].casefold(), metric.get("value", "").strip()) for metric in metrics}
+    initiative_bonus = next((metric["value"] for metric in metrics if metric["label"] == "Инициатива"), None)
+    details = [row for row in details if (row["label"].casefold(), row["value"].strip()) not in metric_values
+               and not (row["label"] == "Инициатива" and initiative_bonus is not None
+                        and plain_initiative(row["value"], initiative_bonus))]
+    perception: dict | None = None
+    perception_bonus: int | None = None
+    speeds: dict = {}
+    defenses = {"damageImmunities": [], "conditionImmunities": [], "resistances": [], "vulnerabilities": []}
+    remaining_details: list[dict] = []
+    for row in details:
+        label, value = row["label"], row["value"]
+        if label == "Скорость":
+            found, leftovers = parse_speeds(value)
+            speeds.update(found)
+            if leftovers:
+                remaining_details.append({"label": "Прочая скорость", "value": ", ".join(leftovers)})
+        elif label == "Чувства":
+            match = re.search(r"пассивное\s+Восприятие\s*(\d+)", value, flags=re.IGNORECASE)
+            if match:
+                perception = {"value": int(match.group(1))}
+                value = (value[:match.start()].rstrip(" ,;") + value[match.end():]).strip(" ,;")
+            if value:
+                remaining_details.append({"label": label, "value": value})
+        elif label.startswith("Иммунитет"):
+            damage, conditions = split_immunities(value, label)
+            defenses["damageImmunities"].extend(damage)
+            defenses["conditionImmunities"].extend(conditions)
+        elif label.startswith("Сопротивлен"):
+            defenses["resistances"].extend(item.replace("?", "").strip() for item in parse_defense_items(value))
+        elif label.startswith("Уязвимост"):
+            defenses["vulnerabilities"].extend(item.replace("?", "").strip() for item in parse_defense_items(value))
+        else:
+            if label == "Навыки":
+                skill = re.search(r"Восприятие\s*([+-]\d+)", value, flags=re.IGNORECASE)
+                if skill:
+                    perception_bonus = int(skill.group(1))
+            remaining_details.append(row)
+    details = remaining_details
+    if perception is None:
+        perception = {"formula": "10 + [PERCEPTION_BONUS]" if perception_bonus is not None else "10 + [F_WIS]"}
+    if stats:
+        sections.insert(0, {"id": "", "title": "Характеристики", "kind": "stats", "items": stats})
+    if details:
+        sections.insert(0, {"id": "", "title": "Сведения", "kind": "info", "items": details})
+    if not sections:
+        snippet = " ".join(value for tag, value in blocks if tag == "p")[:1200]
+        sections = [{"id": "", "title": "Описание", "kind": "info", "items": [{"label": "Текст", "value": snippet}]}]
+    for sec in sections:
+        if sec.get("kind") == "cards":
+            for item in sec.get("items", []):
+                rolls, uses_slot = parse_ability_rolls(item.get("description", ""))
+                if rolls:
+                    item["rolls"] = rolls
+                if uses_slot:
+                    slot_levels.append(1)
+    variables = {"SLOT": max(slot_levels)} if slot_levels else {}
+    return {"name": name, "subtitle": subtitle, "summary": summary, "source": source_url,
+            "type": "Существо", "sections": sections, "variables": variables, "metrics": metrics,
+            "perception": perception, "perceptionBonus": perception_bonus,
+            "speeds": speeds, "defenses": defenses}
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(ROOT), **kwargs)
+
+    def do_POST(self) -> None:
+        if self.path != "/api/import":
+            self.send_error(404)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length < 4096:
+                raise ValueError("Некорректный запрос")
+            url = json.loads(self.rfile.read(length))["url"].strip()
+            parsed = urlparse(url)
+            if parsed.scheme != "https" or parsed.hostname not in {"dnd.su", "www.dnd.su", "next.dnd.su", "5e14.dnd.su"} or not parsed.path.startswith("/bestiary/"):
+                raise ValueError("Нужна HTTPS-ссылка на страницу бестиария dnd.su")
+            url = parsed._replace(path=parsed.path.rstrip("/") + "/", query="", fragment="").geturl()
+            request = Request(url, headers={"User-Agent": "Mozilla/5.0 PetBook/0.1"})
+            with build_opener(NoRedirect).open(request, timeout=12) as response:
+                html = response.read(MAX_HTML + 1)
+                if len(html) > MAX_HTML:
+                    raise ValueError("Страница слишком большая")
+                charset = response.headers.get_content_charset() or "utf-8"
+            self._json(200, parse_creature(html.decode(charset, errors="replace"), url))
+        except (ValueError, KeyError, TypeError, HTTPError, URLError, TimeoutError) as exc:
+            self._json(400, {"error": str(exc)})
+
+    def _json(self, status: int, data: dict) -> None:
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def main() -> None:
+    import argparse
+    cli = argparse.ArgumentParser(description="Pet Book local server")
+    cli.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"))
+    cli.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")))
+    args = cli.parse_args()
+    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    print(f"Pet Book: http://{args.host}:{args.port}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

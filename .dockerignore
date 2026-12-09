@@ -1,0 +1,12 @@
+.git
+.gitignore
+.venv
+__pycache__
+*.pyc
+docs
+README.md
+pyproject.toml
+uv.lock
+Caddyfile
+docker-compose.yml
+.env
