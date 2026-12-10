@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import json
-import base64
-import hashlib
 import hmac
+import ipaddress
 import os
 import re
 from http.cookies import SimpleCookie
@@ -13,9 +12,9 @@ from html.parser import HTMLParser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlparse, parse_qs, urlencode
+from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
-from accounts import Store, oauth_config, yandex_identity, SESSION_TTL, MAX_STATE
+from accounts import Store, AuthError, app_origin, SESSION_TTL, MAX_STATE
 
 ROOT = Path(__file__).parent / "web"
 MAX_HTML = 2_000_000
@@ -360,7 +359,7 @@ class Handler(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
     def log_request(self, code='-', size='-'):
-        # OAuth callback codes must never appear in access logs.
+        # Keep query strings and credentials out of access logs.
         self.log_message('%s %s %s', self.command, urlparse(self.path).path, str(code))
 
     def end_headers(self):
@@ -379,75 +378,108 @@ class Handler(SimpleHTTPRequestHandler):
             return ''
 
     def _set_cookie(self, name, value, age):
-        secure = '; Secure' if os.environ.get('APP_ORIGIN', '').startswith('https://') else ''
+        secure = '; Secure' if (app_origin() or '').startswith('https://') else ''
         self.send_header('Set-Cookie', f'{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={age}{secure}')
-
-    def _redirect(self, target, cookie=None):
-        self.send_response(303)
-        self.send_header('Location', target)
-        if cookie:
-            self._set_cookie(*cookie)
-        self.send_header('Content-Length', '0')
-        self.end_headers()
 
     def _session(self):
         return self.server.store.session(self._cookie('pet_session'))
+
+    def _same_origin(self):
+        if self.headers.get('Sec-Fetch-Site') == 'cross-site':
+            return False
+        expected = app_origin()
+        if os.environ.get('APP_ORIGIN', '').strip() and not expected:
+            return False
+        origin = self.headers.get('Origin')
+        if origin:
+            expected = expected or 'http://' + self.headers.get('Host', '')
+            return origin == expected
+        return True
 
     def _authorize_write(self):
         session = self._session()
         if not session:
             self._json(401, {'error': 'Войдите в аккаунт заново'})
             return None
-        config = oauth_config()
-        origin = self.headers.get('Origin')
-        if (origin and (not config or origin != config['origin'])) or not hmac.compare_digest(self.headers.get('X-CSRF-Token', '').encode(), session['csrf'].encode()):
+        if not self._same_origin() or not hmac.compare_digest(self.headers.get('X-CSRF-Token', '').encode(), session['csrf'].encode()):
             self._json(403, {'error': 'Запрос не прошёл проверку безопасности'})
             return None
         return session
 
+    def _session_data(self, session, guest_csrf=None):
+        user = {key: session[key] for key in ('id', 'name', 'username')} if session else None
+        if user:
+            user['avatarUrl'] = session['avatar_url']
+        return {'user': user, 'csrf': session['csrf'] if session else guest_csrf, 'loginAvailable': True}
+
+    def _client_ip(self):
+        address = self.client_address[0]
+        if os.environ.get('TRUST_PROXY') == '1':
+            forwarded = self.headers.get('X-Forwarded-For', '').split(',')[-1].strip()
+            try:
+                address = str(ipaddress.ip_address(forwarded))
+            except ValueError:
+                pass
+        return address
+
     def do_GET(self):
         path = urlparse(self.path).path
-        config = oauth_config()
         if path == '/api/session':
             session = self._session()
-            self._json(200, {'user': {'id': session['id'], 'name': session['name'], 'avatarUrl': session['avatar_url']} if session else None,
-                             'csrf': session['csrf'] if session else None, 'loginAvailable': bool(config)})
+            if session:
+                self._json(200, self._session_data(session))
+            else:
+                token = self._cookie('pet_login')
+                if not re.fullmatch(r'[A-Za-z0-9_-]{43}', token):
+                    import secrets
+                    token = secrets.token_urlsafe(32)
+                self._json(200, self._session_data(None, token), cookies=[('pet_login', token, 3600)])
         elif path == '/api/state':
             session = self._session()
             if not session:
                 self._json(401, {'error': 'Требуется вход'})
             else:
                 self._json(200, self.server.store.read(session['id']))
-        elif path == '/auth/yandex':
-            if not config:
-                return self._redirect('/?auth_error=unavailable')
-            state, browser, verifier = self.server.store.begin_login()
-            challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
-            query = urlencode({'response_type': 'code', 'client_id': config['client_id'], 'redirect_uri': config['redirect_uri'],
-                               'scope': 'login:info login:avatar', 'state': state, 'code_challenge': challenge, 'code_challenge_method': 'S256'})
-            self._redirect('https://oauth.yandex.ru/authorize?' + query, ('pet_oauth', browser, 600))
-        elif path == '/auth/yandex/callback':
-            params = parse_qs(urlparse(self.path).query)
-            verifier = self.server.store.consume_login(params.get('state', [''])[0], self._cookie('pet_oauth'))
-            if not config or not verifier:
-                return self._redirect('/?auth_error=state', ('pet_oauth', '', 0))
-            if 'error' in params or not params.get('code'):
-                return self._redirect('/?auth_error=denied', ('pet_oauth', '', 0))
-            try:
-                identity = yandex_identity(params['code'][0], verifier, config)
-                token = self.server.store.login(identity)
-            except (ValueError, KeyError, TypeError, HTTPError, URLError, TimeoutError):
-                return self._redirect('/?auth_error=provider', ('pet_oauth', '', 0))
-            self.send_response(303)
-            self.send_header('Location', '/')
-            self._set_cookie('pet_session', token, SESSION_TTL)
-            self._set_cookie('pet_oauth', '', 0)
-            self.send_header('Content-Length', '0')
-            self.end_headers()
         elif path.startswith(('/api/', '/auth/')):
             self._json(404, {'error': 'Не найдено'})
         else:
             super().do_GET()
+
+    def _authenticate(self):
+        session = self._session()
+        if self.path == '/api/account/credentials' and not session:
+            return self._json(401, {'error': 'Требуется вход'})
+        expected = session['csrf'] if session else self._cookie('pet_login')
+        supplied = self.headers.get('X-CSRF-Token', '')
+        if not expected or not self._same_origin() or not hmac.compare_digest(supplied.encode(), expected.encode()):
+            return self._json(403, {'error': 'Обновите форму входа и повторите попытку'})
+        try:
+            if self.headers.get_content_type() != 'application/json':
+                raise AuthError('Нужен JSON-запрос')
+            length = int(self.headers.get('Content-Length', '0'))
+            if not 0 < length <= 4096:
+                raise AuthError('Некорректный размер запроса')
+            data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                raise AuthError('Некорректный запрос')
+            action = self.path.rsplit('/', 1)[-1]
+            self.server.store.reserve_attempt(action + ':ip:' + self._client_ip(), 60 if action == 'login' else 30, 900 if action == 'login' else 3600)
+            if action == 'credentials':
+                if session['username']:
+                    raise AuthError('Для аккаунта уже задан логин и пароль', 409)
+                self.server.store.set_credentials(session['id'], data.get('username'), data.get('password'))
+                return self._json(200, self._session_data(self._session()))
+            if action == 'register':
+                token = self.server.store.register(data.get('username'), data.get('password'))
+            else:
+                token = self.server.store.authenticate(data.get('username'), data.get('password'))
+            if session:
+                self.server.store.logout(self._cookie('pet_session'))
+            self._json(201 if action == 'register' else 200, self._session_data(self.server.store.session(token)), cookies=[('pet_session', token, SESSION_TTL), ('pet_login', '', 0)])
+        except AuthError as error:
+            self._json(error.status, {'error': str(error)}, headers={'Retry-After': str(error.retry_after)} if error.retry_after else None)
+        except (ValueError, KeyError, TypeError, RecursionError):
+            self._json(400, {'error': 'Некорректные данные формы'})
 
     def do_PUT(self):
         if self.path != '/api/state':
@@ -470,16 +502,13 @@ class Handler(SimpleHTTPRequestHandler):
             self._json(400, {'error': 'Некорректные данные коллекций или профиля'})
 
     def do_POST(self) -> None:
+        if self.path in {'/api/login', '/api/register', '/api/account/credentials'}:
+            return self._authenticate()
         if self.path == '/api/logout':
             if not self._authorize_write():
                 return
             self.server.store.logout(self._cookie('pet_session'))
-            self.send_response(200)
-            self._set_cookie('pet_session', '', 0)
-            self.send_header('Content-Type', 'application/json')
-            self.send_header('Content-Length', '2')
-            self.end_headers()
-            self.wfile.write(b'{}')
+            self._json(200, {}, cookies=[('pet_session', '', 0)])
             return
         if self.path != "/api/import":
             self.send_error(404)
@@ -503,11 +532,15 @@ class Handler(SimpleHTTPRequestHandler):
         except (ValueError, KeyError, TypeError, HTTPError, URLError, TimeoutError) as exc:
             self._json(400, {"error": str(exc)})
 
-    def _json(self, status: int, data: dict) -> None:
+    def _json(self, status: int, data: dict, cookies=None, headers=None) -> None:
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        for cookie in cookies or []:
+            self._set_cookie(*cookie)
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 

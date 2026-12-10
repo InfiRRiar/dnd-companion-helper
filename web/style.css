@@ -65,7 +65,6 @@ button.metric:hover,.profile-card:hover,.stat-card:hover{border-color:#a077ba}
 /* Accounts and collection navigation. */
 .account-panel{margin:8px 20px 4px;padding:15px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid #493753;border-radius:12px;background:#221b2c}
 .account-panel>div{flex:1;min-width:170px}.account-panel strong,.account-panel small{display:block}.account-panel strong{margin:5px 0}.account-panel small{font-size:12px;line-height:1.4}
-.yandex-btn{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:10px 15px;border:0;border-radius:9px;background:#fff;color:#161616;font-weight:600}.yandex-btn>span{font-size:23px;color:#ed2525;line-height:1}
 .collection-heading{display:flex;align-items:center;gap:10px;margin-top:6px}.collection-heading h1{flex:1;overflow-wrap:anywhere}.collection-heading .text-btn{font-size:20px;flex:none}
 .collection-list{margin-top:20px}.collection-list [aria-current="true"]{border-color:#d7b6f4;background:#30213f}.collection-list .creature-card>span:nth-child(2){min-width:0;overflow-wrap:anywhere}
 .transfer-panel{margin:16px 20px;padding:14px;border:1px dashed #76558e;border-radius:12px}.transfer-panel p{color:#cbb9d8;font-size:12px;margin-bottom:10px}
@@ -75,3 +74,6 @@ button.metric:hover,.profile-card:hover,.stat-card:hover{border-color:#a077ba}
 .account-avatar{position:relative;display:grid;place-items:center;flex:none;width:44px;height:44px;overflow:hidden;border:1px solid #684b7c;border-radius:50%;background:#30213f;color:#e3c3fa;font-weight:700;font-size:16px}
 .account-avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#30213f;opacity:0}.account-avatar img.loaded{opacity:1}
 .account-panel>div{min-width:0;flex:1 1 140px}.account-panel strong{overflow-wrap:anywhere}
+
+.account-auth-actions{display:flex;flex-wrap:wrap;gap:8px;flex-basis:100%!important}.account-auth-actions button{flex:1;white-space:nowrap}
+.auth-error{color:#ffb5bc;font-size:13px;line-height:1.4;margin-top:14px}.auth-switch{margin-top:12px}.legacy-credentials{margin:0 20px 10px}
