@@ -7,7 +7,7 @@ const port=require('node:crypto').randomInt(20000,60000);
 const httpHost=process.env.TEST_PUBLIC_HTTP==='1'?'pets.test':'localhost';
 const origin=`http://${httpHost}:${port}`;
 const env={...process.env,DATABASE_PATH:`${temp}/test.sqlite3`,APP_ORIGIN:origin,YANDEX_CLIENT_ID:'test-client',YANDEX_CLIENT_SECRET:'test-secret'};
-const tokens=JSON.parse(execFileSync('python3',['-c',`import os,json;from accounts import Store;s=Store(os.environ['DATABASE_PATH']);print(json.dumps([s.login({'id':'alice','display_name':'Алиса'}),s.login({'id':'bob','display_name':'Борис'})]))`],{env,cwd,encoding:'utf8'}));
+const tokens=JSON.parse(execFileSync('python3',['-c',`import os,json;from accounts import Store;s=Store(os.environ['DATABASE_PATH']);print(json.dumps([s.login({'id':'alice','display_name':'Алиса','default_avatar_id':'test-avatar','is_avatar_empty':False}),s.login({'id':'bob','display_name':'Борис'})]))`],{env,cwd,encoding:'utf8'}));
 const server=spawn('python3',['main.py','--host','127.0.0.1','--port',String(port)],{cwd,env,stdio:['ignore','ignore','pipe']});
 let serverLog='';server.stderr.on('data',d=>serverLog+=d.toString());
 const chrome=spawn(process.env.CHROME_BIN||'/usr/bin/google-chrome',['--headless=new','--no-sandbox','--disable-gpu','--disable-dev-shm-usage','--no-first-run','--disable-background-networking','--no-proxy-server','--host-resolver-rules=MAP pets.test 127.0.0.1','--remote-debugging-pipe',`--user-data-dir=${temp}/chrome`],{stdio:['ignore','ignore','pipe','pipe','pipe']});
@@ -18,6 +18,12 @@ chrome.stdio[4].on('data',data=>{
  buffer+=data.toString();let at;
  while((at=buffer.indexOf('\0'))>=0){const raw=buffer.slice(0,at);buffer=buffer.slice(at+1);if(!raw)continue;const message=JSON.parse(raw);
   if(message.id){const p=pending.get(message.id);if(p){clearTimeout(p.timer);pending.delete(message.id);message.error?p.reject(Error(JSON.stringify(message.error))):p.resolve(message.result);}}
+  if(message.method==='Fetch.requestPaused'){
+   const requestId=message.params.requestId;
+   const broken=message.params.request.url.includes('/broken/');
+   const body=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44"><rect width="44" height="44" fill="#9c72c7"/></svg>').toString('base64');
+   cdp(broken?'Fetch.failRequest':'Fetch.fulfillRequest',broken?{requestId,errorReason:'Failed'}:{requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'image/svg+xml'}],body},message.sessionId).catch(error=>errors.push(error.message));
+  }
   if(message.method==='Page.frameNavigated'&&!message.params.frame.parentId)navigations++;
   if(message.method==='Runtime.exceptionThrown')errors.push(message.params.exceptionDetails.exception?.description||message.params.exceptionDetails.text);
  }
@@ -36,6 +42,7 @@ async function cookie(token){await cdp('Network.setCookies',{cookies:[{name:'pet
   const target=await cdp('Target.createTarget',{url:'about:blank'},null);
   const attached=await cdp('Target.attachToTarget',{targetId:target.targetId,flatten:true},null);sessionId=attached.sessionId;
   await cdp('Runtime.enable');await cdp('Page.enable');await cdp('Network.enable');
+  await cdp('Fetch.enable',{patterns:[{urlPattern:'https://avatars.yandex.net/*'}]});
   await cdp('Page.navigate',{url:origin});await until(`!!document.querySelector('[data-action="collections"]')`);
   if(httpHost==='pets.test')assert.equal(await evaluate('window.isSecureContext'),false);
   assert.equal(await evaluate('state.collections[0].name'),'Питомцы');assert.equal(await evaluate('state.creatures.length'),0);
@@ -53,6 +60,16 @@ async function cookie(token){await cdp('Network.setCookies',{cookies:[{name:'pet
   console.log('PASS guest migration, collection creation/rename/switch, card creation, reload');
   // Account starts empty and can explicitly transfer guest data.
   await cookie(tokens[0]);await reload();assert.equal(await evaluate('state.creatures.length'),0);assert.equal(await evaluate('account.name'),'Алиса');
+  await until(`!!document.querySelector('.account-avatar img.loaded')`);
+  assert.equal(await evaluate(`document.querySelector('.account-avatar img').naturalWidth`),44);
+  await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  assert.equal(await evaluate('document.documentElement.scrollWidth<=window.innerWidth'),true);
+  const avatarScreenshot=await cdp('Page.captureScreenshot',{format:'png'});fs.writeFileSync(`${temp}/avatar.png`,Buffer.from(avatarScreenshot.data,'base64'));
+  await evaluate(`account.avatarUrl='https://avatars.yandex.net/get-yapic/broken/islands-200';render()`);
+  await until(`document.querySelector('.account-avatar img')?.hidden===true`);
+  assert.equal(await evaluate(`document.querySelector('.account-avatar>span').textContent`),'А');
+  await reload();await until(`!!document.querySelector('.account-avatar img.loaded')`);
+  console.log('PASS account avatar load, image failure fallback and reload');
   assert.equal(await evaluate('!!document.querySelector("[data-action=transfer-guest]")'),true);
   await evaluate('window.confirm=()=>true');await click('transfer-guest');
   assert.equal(await evaluate('state.collections.length'),3);assert.equal(await evaluate('state.profile.name'),'Локальный маг');
@@ -83,6 +100,8 @@ async function cookie(token){await cdp('Network.setCookies',{cookies:[{name:'pet
   await delay(50);assert.equal(await evaluate(`state.collections.some(c=>c.creatures.some(p=>p.name==='Импорт из прошлого аккаунта'))`),false);assert.equal(await evaluate('state.profile.name'),'Локальный маг');
   assert.equal(await evaluate(`localStorage.getItem('pet-book-v4:user:alice')`),null);
   await cookie(tokens[1]);await reload();assert.equal(await evaluate('account.name'),'Борис');assert.equal(await evaluate('state.collections.length'),1);assert.equal(await evaluate('state.creatures.length'),0);assert.equal(await evaluate('state.profile.name'),'Мой персонаж');
+  assert.equal(await evaluate(`document.querySelector('.account-avatar>span').textContent`),'Б');
+  assert.equal(await evaluate(`!!document.querySelector('.account-avatar img')`),false);
   // Full backup and legacy imports remain supported.
   await evaluate(`importData({version:4,collections:[{name:'Резервная коллекция',creatures:[]}],profile:defaultProfile()});save()`);
   assert.equal(await evaluate('state.collections.length'),2);assert.equal(await evaluate('await flushSync()'),true);

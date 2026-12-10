@@ -2,8 +2,10 @@ import copy
 import http.client
 import io
 import json
+import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from http.cookies import SimpleCookie
@@ -121,12 +123,13 @@ class AccountsTest(unittest.TestCase):
         params = parse_qs(urlparse(headers['Location']).query)
         self.assertEqual(params['redirect_uri'], ['https://pets.example/auth/yandex/callback'])
         self.assertEqual(params['code_challenge_method'], ['S256'])
+        self.assertEqual(params['scope'], ['login:info login:avatar'])
         self.assertEqual(len(params['code_challenge'][0]), 43)
         self.assertIn('HttpOnly', headers['Set-Cookie'])
         self.assertIn('Secure', headers['Set-Cookie'])
         cookie = SimpleCookie(headers['Set-Cookie'])['pet_oauth'].value
         callback = '/auth/yandex/callback?state=' + params['state'][0] + '&code=authorization-code'
-        with patch('main.yandex_identity', return_value={'id': 'new-user', 'login': 'Игрок'}) as exchange:
+        with patch('main.yandex_identity', return_value={'id': 'new-user', 'login': 'Игрок', 'default_avatar_id': '123/player-photo', 'is_avatar_empty': False}) as exchange:
             # Missing browser cookie must never exchange the authorization code.
             self.assertEqual(dict(self.request('GET', callback)[1])['Location'], '/?auth_error=state')
             exchange.assert_not_called()
@@ -136,6 +139,8 @@ class AccountsTest(unittest.TestCase):
             session_cookie = next(v for k, v in response_headers if k == 'Set-Cookie' and v.startswith('pet_session='))
             token = SimpleCookie(session_cookie)['pet_session'].value
             self.assertEqual(self.store.session(token)['id'], 'new-user')
+            user = self.request('GET', '/api/session', token=token)[2]['user']
+            self.assertEqual(user['avatarUrl'], 'https://avatars.yandex.net/get-yapic/123/player-photo/islands-200')
             self.assertEqual(self.store.read('new-user')['state']['collections'][0]['creatures'], [])
             self.request('GET', callback, headers={'Cookie': 'pet_oauth=' + cookie})
             self.assertEqual(exchange.call_count, 1)
@@ -203,6 +208,34 @@ class AccountsTest(unittest.TestCase):
     def test_secrets_and_database_not_served(self):
         # Sensitive paths are outside the web root.
         self.assertEqual(self.request('GET', '/accounts.py')[0], 404)
+
+
+class AvatarPersistenceTest(unittest.TestCase):
+    def test_existing_database_migration_and_avatar_refresh_preserve_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'legacy.sqlite3')
+            state = default_state()
+            state['profile']['name'] = 'Существующий персонаж'
+            with sqlite3.connect(path) as db:
+                db.executescript('''
+                    CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT NOT NULL, state TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0);
+                    CREATE TABLE sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, csrf TEXT NOT NULL, expires INTEGER NOT NULL);
+                ''')
+                db.execute('INSERT INTO users VALUES (?, ?, ?, ?)', ('legacy', 'Игрок', json.dumps(state), 7))
+                db.execute('INSERT INTO sessions VALUES (?, ?, ?, ?)', (digest('existing-session'), 'legacy', 'csrf-token', int(time.time()) + 3600))
+            store = Store(path)
+            self.assertIsNone(store.session('existing-session')['avatar_url'])
+            store.login({'id': 'legacy', 'display_name': 'Новое имя', 'default_avatar_id': '123/photo', 'is_avatar_empty': False})
+            # Existing sessions see the updated avatar without touching collections or revisions.
+            self.assertEqual(store.session('existing-session')['avatar_url'], 'https://avatars.yandex.net/get-yapic/123/photo/islands-200')
+            self.assertEqual(store.read('legacy'), {'state': state, 'revision': 7})
+            reopened = Store(path)
+            self.assertEqual(reopened.session('existing-session')['name'], 'Новое имя')
+            self.assertEqual(reopened.read('legacy'), {'state': state, 'revision': 7})
+            # Removing the photo on Yandex clears it on the next login.
+            reopened.login({'id': 'legacy', 'login': 'Игрок', 'default_avatar_id': 'placeholder', 'is_avatar_empty': True})
+            self.assertIsNone(reopened.session('existing-session')['avatar_url'])
+            self.assertEqual(reopened.read('legacy'), {'state': state, 'revision': 7})
 
 
 if __name__ == '__main__':

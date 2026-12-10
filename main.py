@@ -410,7 +410,7 @@ class Handler(SimpleHTTPRequestHandler):
         config = oauth_config()
         if path == '/api/session':
             session = self._session()
-            self._json(200, {'user': {'id': session['id'], 'name': session['name']} if session else None,
+            self._json(200, {'user': {'id': session['id'], 'name': session['name'], 'avatarUrl': session['avatar_url']} if session else None,
                              'csrf': session['csrf'] if session else None, 'loginAvailable': bool(config)})
         elif path == '/api/state':
             session = self._session()
@@ -424,7 +424,7 @@ class Handler(SimpleHTTPRequestHandler):
             state, browser, verifier = self.server.store.begin_login()
             challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
             query = urlencode({'response_type': 'code', 'client_id': config['client_id'], 'redirect_uri': config['redirect_uri'],
-                               'scope': 'login:info', 'state': state, 'code_challenge': challenge, 'code_challenge_method': 'S256'})
+                               'scope': 'login:info login:avatar', 'state': state, 'code_challenge': challenge, 'code_challenge_method': 'S256'})
             self._redirect('https://oauth.yandex.ru/authorize?' + query, ('pet_oauth', browser, 600))
         elif path == '/auth/yandex/callback':
             params = parse_qs(urlparse(self.path).query)

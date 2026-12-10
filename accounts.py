@@ -9,7 +9,7 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import urlencode, urlparse
+from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 SESSION_TTL = 30 * 24 * 3600
@@ -19,6 +19,13 @@ MAX_STATE = 5_000_000
 
 def digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def yandex_avatar_url(identity: dict) -> str | None:
+    avatar_id = identity.get('default_avatar_id')
+    if not isinstance(avatar_id, str) or not avatar_id or identity.get('is_avatar_empty'):
+        return None
+    return 'https://avatars.yandex.net/get-yapic/' + quote(avatar_id, safe='/') + '/islands-200'
 
 
 def default_state() -> dict:
@@ -71,10 +78,12 @@ class Store:
         with self.connect() as db:
             db.executescript('''
                 PRAGMA journal_mode=WAL;
-                CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL, state TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL, state TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0, avatar_url TEXT);
                 CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), csrf TEXT NOT NULL, expires INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS oauth (state TEXT PRIMARY KEY, browser TEXT NOT NULL, verifier TEXT NOT NULL, expires INTEGER NOT NULL);
             ''')
+            if 'avatar_url' not in {row['name'] for row in db.execute('PRAGMA table_info(users)')}:
+                db.execute('ALTER TABLE users ADD COLUMN avatar_url TEXT')
 
     @contextmanager
     def connect(self):
@@ -103,16 +112,17 @@ class Store:
         if not user_id:
             raise ValueError('Пустой идентификатор пользователя')
         name = str(identity.get('display_name') or identity.get('real_name') or identity.get('login') or 'Игрок')[:200]
+        avatar_url = yandex_avatar_url(identity)
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         with self.connect() as db:
-            db.execute('INSERT INTO users (id, name, state) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name', (user_id, name, json.dumps(default_state(), ensure_ascii=False)))
+            db.execute('INSERT INTO users (id, name, state, avatar_url) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, avatar_url = excluded.avatar_url', (user_id, name, json.dumps(default_state(), ensure_ascii=False), avatar_url))
             db.execute('DELETE FROM sessions WHERE expires < ?', (int(time.time()),))
             db.execute('INSERT INTO sessions VALUES (?, ?, ?, ?)', (digest(token), user_id, csrf, int(time.time()) + SESSION_TTL))
         return token
 
     def session(self, token):
         with self.connect() as db:
-            row = db.execute('SELECT users.id, users.name, sessions.csrf FROM sessions JOIN users ON users.id = sessions.user_id WHERE token = ? AND expires > ?', (digest(token), int(time.time()))).fetchone()
+            row = db.execute('SELECT users.id, users.name, users.avatar_url, sessions.csrf FROM sessions JOIN users ON users.id = sessions.user_id WHERE token = ? AND expires > ?', (digest(token), int(time.time()))).fetchone()
         return dict(row) if row else None
 
     def logout(self, token):
