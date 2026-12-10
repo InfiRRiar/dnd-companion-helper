@@ -9,7 +9,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 RUN adduser --system --group --no-create-home app
 
-COPY main.py ./
+RUN mkdir -p /app/data && chown app:app /app/data
+
+COPY main.py accounts.py ./
 COPY web ./web
 
 USER app

@@ -1,4 +1,6 @@
-const KEY = 'pet-book-v1';
+const LEGACY_KEY = 'pet-book-v1';
+const GUEST_KEY = 'pet-book-v4:guest';
+let KEY = GUEST_KEY;
 const uid = () => crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const safeHref = value => { try { const url = new URL(value); return url.protocol === 'https:' ? url.href : ''; } catch { return ''; } };
@@ -35,11 +37,31 @@ function battleFamiliarTemplate() {
 }
 let state;
 let storageAvailable = true;
-try { state = JSON.parse(localStorage.getItem(KEY)); } catch { state = null; storageAvailable = false; }
-if (!state || !Array.isArray(state.creatures)) state = {creatures:[], selected:null};
+let account = null, csrf = null, loginAvailable = false, sessionExpired = false;
+let leavingAccount = false;
+let revision = 0, pending = false, syncing = null, syncTimer, syncError = '', conflict = false;
 const ABILITIES = [['STR','СИЛ'],['DEX','ЛОВ'],['CON','ТЕЛ'],['INT','ИНТ'],['WIS','МДР'],['CHA','ХАР']];
 const defaultProfile = () => ({name:'Мой персонаж',level:5,spellLevel:3,spellAbility:'CHA',abilities:{STR:10,DEX:10,CON:10,INT:10,WIS:10,CHA:14}});
-state.profile ||= defaultProfile();
+function activeCollection(){return state.collections.find(c=>c.id===state.activeCollection);}
+function prepareState(data){
+  if(!data||typeof data!=='object')data={};
+  if(!Array.isArray(data.collections)||!data.collections.length){
+    data={version:4,profile:data.profile||defaultProfile(),collections:[{id:'pets',name:'Питомцы',creatures:Array.isArray(data.creatures)?data.creatures:[],selected:data.selected||null}],activeCollection:'pets'};
+  }
+  data.version=4;
+  data.profile ||= defaultProfile();
+  if(!data.collections.some(c=>c.id===data.activeCollection))data.activeCollection=data.collections[0].id;
+  for(const collection of data.collections){
+    collection.creatures ||= [];
+    for(const creature of collection.creatures)upgradeCreature(creature);
+    if(!collection.creatures.some(c=>c.id===collection.selected))collection.selected=null;
+  }
+  // Existing editors always operate on the active collection.
+  Object.defineProperty(data,'creatures',{configurable:true,get(){return this.collections.find(c=>c.id===this.activeCollection).creatures;},set(value){this.collections.find(c=>c.id===this.activeCollection).creatures=value;}});
+  return data;
+}
+function readLocal(key){try{return JSON.parse(localStorage.getItem(key));}catch{storageAvailable=false;return null;}}
+function guestState(){const guest=prepareState(readLocal(GUEST_KEY)||readLocal(LEGACY_KEY));guest.deviceId ||= uid();return guest;}
 const SPEED_MODES = [['walk','Ходьба','walk'],['swim','Плавание','swim'],['climb','Лазание','climb'],['fly','Полёт','flight'],['burrow','Копание','burrow']];
 function parseSpeedText(value){const speeds={},rest=[];for(const part of String(value||'').split(',')){const piece=part.trim();if(!piece)continue;const match=piece.match(/^(?:(плавания|плавание|лазания|лазание|полёта|полета|полёт|полет|копания|копание|рытья|рытьё|рытье|ходьба|ходьбы)\s+)?(\d+)\s*(?:футов|фута|фут|фт\.?)(?=\s|$|\(|;)(.*)$/i);if(!match){rest.push(piece);continue;}const name=(match[1]||'').toLocaleLowerCase(),mode=/плав/.test(name)?'swim':/лаз/.test(name)?'climb':/пол/.test(name)?'fly':/коп|рыт/.test(name)?'burrow':'walk';if(speeds[mode]){rest.push(piece);continue;}speeds[mode]={value:Number(match[2]),note:match[3].trim().replace(/^[\s();.]+|[\s();.]+$/g,'')};}return {speeds,rest};}
 function defenseItems(value){return String(value||'').replaceAll('?','').split(/[,;]/).map(x=>x.trim()).filter(Boolean);}
@@ -107,16 +129,113 @@ function upgradeCreature(creature) {
     }
   }
 }
-for (const creature of state.creatures) upgradeCreature(creature);
-let selected = state.selected || null;
+let selected = null;
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
 const modalContent = document.querySelector('#modal-content');
-function save(){
-  state.selected=selected;
-  try {localStorage.setItem(KEY,JSON.stringify(state));storageAvailable=true;return true;}
+function persistLocal(){
+  try {localStorage.setItem(KEY,JSON.stringify(account?{state,revision,pending}:state));storageAvailable=true;return true;}
   catch {storageAvailable=false;toast('Не удалось сохранить данные на устройстве. Экспортируйте JSON для копии.');return false;}
 }
+function save(){
+  activeCollection().selected=selected;
+  if(account){pending=true;if(!conflict&&!sessionExpired)syncError='';clearTimeout(syncTimer);syncTimer=setTimeout(()=>flushSync(),450);}
+  const saved=persistLocal();updateSyncStatus();return saved;
+}
+function syncStatus(){
+  if(!account)return storageAvailable?'Изменения сохраняются на этом устройстве':'Сохранение недоступно — экспортируйте JSON';
+  if(syncError)return syncError;
+  if(pending||syncing)return 'Сохраняем изменения в аккаунте…';
+  return storageAvailable?'Изменения сохранены в аккаунте':'Сохранено в аккаунте; локальная копия недоступна';
+}
+function updateSyncStatus(){
+  document.querySelectorAll('[data-sync-status]').forEach(el=>el.textContent=syncStatus());
+  const retry=document.querySelector('[data-action="retry-sync"]');if(retry)retry.hidden=!syncError;
+  const reload=document.querySelector('[data-action="reload-account"]');if(reload)reload.hidden=!conflict;
+  const reauth=document.querySelector('[data-reauth]');if(reauth)reauth.hidden=!sessionExpired;
+}
+async function api(url,options={}){
+  const response=await fetch(url,{...options,cache:'no-store',headers:{'Content-Type':'application/json',...(csrf?{'X-CSRF-Token':csrf}:{}),...options.headers}});
+  const data=await response.json();
+  if(!response.ok){const error=Error(data.error||'Не удалось выполнить запрос');error.status=response.status;throw error;}
+  return data;
+}
+async function flushSync(){
+  clearTimeout(syncTimer);
+  if(syncing)return syncing;
+  if(!account||!pending)return true;
+  if(conflict)return false;
+  syncing=(async()=>{
+    try{
+      while(pending){
+        const snapshot=JSON.stringify(state);
+        const result=await api('/api/state',{method:'PUT',body:JSON.stringify({state:JSON.parse(snapshot),revision})});
+        revision=result.revision;
+        pending=JSON.stringify(state)!==snapshot;
+        syncError='';sessionExpired=false;persistLocal();
+      }
+      return true;
+    }catch(error){
+      conflict=error.status===409;sessionExpired=error.status===401;
+      syncError=error.status?error.message:'Нет связи с сервером. Изменения ожидают отправки.';
+      persistLocal();return false;
+    }finally{syncing=null;updateSyncStatus();}
+  })();
+  updateSyncStatus();return syncing;
+}
+async function startLogin(){
+  if(!loginAvailable)return toast('Вход через Яндекс пока не настроен на сервере');
+  if(!persistLocal())return;
+  location.assign('/auth/yandex');
+}
+async function logout(){
+  if(leavingAccount)return;
+  leavingAccount=true;app.inert=true;
+  try{
+    if(!await flushSync())return toast('Сначала сохраните правки в аккаунте или экспортируйте их и загрузите версию с сервера.');
+    await api('/api/logout',{method:'POST'});
+    // Account drafts never become guest data or another account’s initial state.
+    try{localStorage.removeItem(KEY);}catch{}
+    account=null;csrf=null;sessionExpired=false;KEY=GUEST_KEY;pending=false;conflict=false;syncError='';
+    state=guestState();selected=activeCollection().selected;closeModal();render();
+  }catch(error){toast(error.message);}
+  finally{leavingAccount=false;app.inert=false;}
+}
+async function reloadAccount(){
+  if(!confirm('Загрузить версию с сервера? Несохранённые правки будут заменены. Перед этим их можно экспортировать в JSON.'))return;
+  try{
+    if(syncing)await syncing;
+    const remote=await api('/api/state');state=prepareState(remote.state);revision=remote.revision;
+    selected=activeCollection().selected;pending=false;conflict=false;syncError='';persistLocal();closeModal();render();
+  }catch(error){toast(error.message);}
+}
+async function bootstrap(){
+  app.innerHTML='<div class="app-shell"><div class="empty">Загружаем коллекции…</div></div>';
+  try{
+    const session=await api('/api/session');account=session.user;csrf=session.csrf;loginAvailable=session.loginAvailable;
+    if(account){
+      KEY=`pet-book-v4:user:${account.id}`;
+      const cached=readLocal(KEY),remote=await api('/api/state');
+      revision=remote.revision;
+      if(cached?.pending&&JSON.stringify(cached.state)!==JSON.stringify(remote.state)){
+        state=prepareState(cached.state);pending=true;revision=cached.revision;
+        if(revision!==remote.revision){conflict=true;syncError='Есть несохранённые правки; данные на сервере изменились. Экспортируйте правки перед загрузкой.';}
+      }else state=prepareState(remote.state);
+    }else state=guestState();
+  }catch{
+    // Do not display another user's cached account when identity cannot be verified.
+    if(account){app.innerHTML='<div class="app-shell"><div class="empty">Не удалось загрузить аккаунт. Проверьте соединение и обновите страницу.</div></div>';return;}
+    state=guestState();syncError='';
+  }
+  selected=activeCollection().selected;persistLocal();render();
+  const error=new URLSearchParams(location.search).get('auth_error');
+  if(error){toast(({denied:'Вход отменён',state:'Попытка входа истекла. Попробуйте ещё раз.',unavailable:'Вход через Яндекс пока не настроен',provider:'Не удалось войти через Яндекс. Попробуйте ещё раз.'})[error]||'Не удалось войти');history.replaceState(null,'','/');}
+  if(account&&pending&&!conflict)flushSync();
+  recoverSourceNotes(current());
+}
+window.addEventListener('online',()=>{if(account&&pending)flushSync();});
+window.addEventListener('beforeunload',event=>{if(account&&pending&&!storageAvailable){event.preventDefault();event.returnValue='';}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&account&&pending&&!sessionExpired)flushSync();});
 const notesRecoveryInFlight = new Set();
 async function recoverSourceNotes(creature){
   if(!creature||creature.sourceNotesChecked||creature.battleFamiliar?.active||notesRecoveryInFlight.has(creature.id)||typeof fetch!=='function')return;
@@ -125,12 +244,13 @@ async function recoverSourceNotes(creature){
   if(!['dnd.su','www.dnd.su','next.dnd.su','5e14.dnd.su'].includes(host))return;
   const metricLabels=new Set((creature.metrics||[]).filter(metric=>metric.value&&!metric.formula).map(metric=>metric.label.trim().toLocaleLowerCase()));
   if(!metricLabels.size)return;
+  const owner=state,collection=activeCollection();
   notesRecoveryInFlight.add(creature.id);
   try {
     const response=await fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:creature.source})});
     if(!response.ok)return;
     const parsed=await response.json();
-    if(!state.creatures.some(item=>item.id===creature.id))return;
+    if(leavingAccount||state!==owner||!collection.creatures.includes(creature))return;
     const notes=(parsed.sections||[]).filter(section=>section.kind==='info'&&section.title==='Сведения').flatMap(section=>section.items||[]).filter(row=>metricLabels.has(row.label.trim().toLocaleLowerCase()));
     let info=creature.sections.find(section=>section.kind==='info'&&section.title==='Сведения');
     let changed=false;
@@ -195,8 +315,62 @@ function openModal(html,kind=''){modal.className=kind;modalContent.innerHTML=htm
 function closeModal(){modal.close();modal.className='';modalContent.innerHTML='';}
 function modalHead(kicker,title){return `<div class="modal-head"><div><div class="eyebrow">${esc(kicker)}</div><h2>${esc(title)}</h2></div><button class="icon-btn" type="button" data-action="close" aria-label="Закрыть">×</button></div>`;}
 function render(){const c=current();app.innerHTML=`<div class="app-shell">${c?renderCreature(c):renderLibrary()}</div>`;}
-function renderLibrary(){const p=state.profile,v=profileVariables();return `<header class="topbar"><strong>Компаньоны</strong><span class="muted">${state.creatures.length} в коллекции</span></header><div class="library-head"><div class="eyebrow">ВАША КОЛЛЕКЦИЯ</div><h1>Компаньоны</h1><p>Фамильяры и существа всегда под рукой.</p></div><div class="profile-wrap"><button class="profile-card" data-action="edit-profile"><span><span class="eyebrow">ВАШ ПЕРСОНАЖ</span><strong>${esc(p.name||'Мой персонаж')}</strong><small>Уровень ${esc(p.level)} · Ячейка ${esc(p.spellLevel)} · Атака заклинанием ${signed(v.CHAR)}</small></span><span class="chev">✎</span></button></div><p class="storage-note">${storageAvailable?'Изменения сохраняются на этом устройстве':'Сохранение недоступно — экспортируйте JSON'}</p><input class="search" id="search" placeholder="Поиск по названию" aria-label="Поиск по названию"><div class="library-list" id="library-list">${renderList('')}</div><div class="library-actions"><button class="primary-btn full" data-action="new-creature">＋ Новое существо</button><button class="soft-btn" data-action="import-url">↗ Импорт с сайта</button><button class="soft-btn" data-action="import-json">⇧ Импорт JSON</button></div><div class="file-actions"><button class="text-btn" data-action="export-json">Экспорт JSON</button></div>`;}
-function renderList(query){const matches=state.creatures.filter(c=>(c.name+' '+c.subtitle).toLocaleLowerCase().includes(query.toLocaleLowerCase()));return matches.map(c=>`<button class="creature-card" data-action="open" data-id="${esc(c.id)}"><span class="sigil">◇</span><span><strong>${esc(c.name)}</strong><small>${esc(c.subtitle || c.type || 'Существо')}</small></span><span class="chev">›</span></button>`).join('') || '<div class="empty">Существа не найдены</div>';}
+function renderAccount(){
+  return `<div class="account-panel"><div><span class="eyebrow">${account?'ВАШ АККАУНТ':'ГОСТЕВОЙ РЕЖИМ'}</span><strong>${esc(account?.name||'Сохраните своих компаньонов')}</strong><small>${account?'Настройки и коллекции доступны на ваших устройствах':'Войдите, чтобы хранить коллекции в аккаунте'}</small></div>${account?'<button class="soft-btn" data-action="logout">Выйти</button>':`<button class="yandex-btn" data-action="login" ${loginAvailable?'':'disabled'}><span aria-hidden="true">Я</span> Войти с Яндекс ID</button>`}</div>${!account&&!loginAvailable?'<p class="storage-note">Вход через Яндекс пока не настроен.</p>':''}`;
+}
+function renderLibrary(){
+  const p=state.profile,v=profileVariables(),collection=activeCollection();
+  const guest=account?guestState():null;
+  const canTransfer=guest&&(guest.collections.some(c=>c.creatures.length)||JSON.stringify(guest.profile)!==JSON.stringify(defaultProfile()))&&!(state.importedDevices||[]).includes(guest.deviceId);
+  return `<header class="topbar"><strong>Компаньоны</strong><button class="soft-btn" data-action="collections">Коллекции · ${state.collections.length}</button></header>
+    ${renderAccount()}
+    <div class="library-head"><div class="eyebrow">ВАША КОЛЛЕКЦИЯ</div><div class="collection-heading"><h1>${esc(collection.name)}</h1><button class="text-btn" data-action="edit-collection" aria-label="Настроить коллекцию">✎</button></div><p>${state.creatures.length} существ · Фамильяры и существа всегда под рукой.</p></div>
+    <div class="profile-wrap"><button class="profile-card" data-action="edit-profile"><span><span class="eyebrow">ВАШ ПЕРСОНАЖ</span><strong>${esc(p.name||'Мой персонаж')}</strong><small>Уровень ${esc(p.level)} · Ячейка ${esc(p.spellLevel)} · Атака заклинанием ${signed(v.CHAR)}</small></span><span class="chev">✎</span></button></div>
+    <p class="storage-note" data-sync-status role="status">${esc(syncStatus())}</p>
+    ${account?`<div class="sync-actions"><button class="text-btn" data-action="login" data-reauth ${sessionExpired?'':'hidden'}>Войти заново через Яндекс</button><button class="text-btn" data-action="retry-sync" ${syncError?'':'hidden'}>Повторить сохранение</button><button class="text-btn" data-action="reload-account" ${conflict?'':'hidden'}>Загрузить с сервера</button></div>`:''}
+    ${canTransfer?'<div class="transfer-panel"><p>На этом устройстве есть локальные данные.</p><button class="soft-btn full" data-action="transfer-guest">Перенести коллекции и настройки в аккаунт</button></div>':''}
+    <input class="search" id="search" placeholder="Поиск по названию" aria-label="Поиск по названию"><div class="library-list" id="library-list">${renderList('')}</div><div class="library-actions"><button class="primary-btn full" data-action="new-creature">＋ Новое существо</button><button class="soft-btn" data-action="import-url">↗ Импорт с сайта</button><button class="soft-btn" data-action="import-json">⇧ Импорт JSON</button></div><div class="file-actions"><button class="text-btn" data-action="export-json">Экспорт всех коллекций</button><button class="text-btn" data-action="export-current">Экспорт этой коллекции</button></div>`;
+}
+function showCollections(){
+  openModal(`${modalHead('КОМПАНЬОНЫ','Ваши коллекции')}<div class="collection-list">${state.collections.map(c=>`<button class="creature-card" data-action="switch-collection" data-id="${esc(c.id)}" ${c.id===state.activeCollection?'aria-current="true"':''}><span class="sigil">${c.id===state.activeCollection?'✓':'◇'}</span><span><strong>${esc(c.name)}</strong><small>${c.creatures.length} существ</small></span><span class="chev">›</span></button>`).join('')}</div><button class="primary-btn full" data-action="new-collection">＋ Создать коллекцию</button>`);
+}
+function switchCollection(id){
+  if(!state.collections.some(c=>c.id===id))return;
+  activeCollection().selected=selected;state.activeCollection=id;selected=activeCollection().selected;
+  save();closeModal();render();recoverSourceNotes(current());
+}
+function collectionEditor(isNew=false){
+  const collection=activeCollection();
+  openModal(`<form>${modalHead('КОЛЛЕКЦИИ',isNew?'Новая коллекция':'Настройки коллекции')}${field('name','Название',isNew?'':collection.name)}<div class="form-actions"><button class="primary-btn" type="submit">${isNew?'Создать':'Сохранить'}</button>${!isNew&&state.collections.length>1?'<button class="danger-btn" type="button" data-action="delete-collection">Удалить коллекцию</button>':''}</div></form>`);
+  modal.querySelector('form').onsubmit=e=>{
+    e.preventDefault();const name=e.target.elements.namedItem('name').value.trim();
+    if(!name||name.length>100)return toast('Название: от 1 до 100 символов');
+    if(isNew){
+      if(state.collections.length>=200)return toast('Можно создать не более 200 коллекций');
+      activeCollection().selected=selected;const collection={id:uid(),name,creatures:[],selected:null};
+      state.collections.push(collection);state.activeCollection=collection.id;selected=null;
+    }else collection.name=name;
+    save();closeModal();render();
+  };
+}
+function deleteCollection(){
+  const collection=activeCollection();
+  if(state.collections.length<2)return;
+  if(!confirm(`Удалить коллекцию «${collection.name}» и всех её существ? Это действие нельзя отменить.`))return;
+  state.collections=state.collections.filter(c=>c.id!==collection.id);state.activeCollection=state.collections[0].id;
+  selected=activeCollection().selected;save();closeModal();render();
+}
+function transferGuest(){
+  if(!account)return;
+  const guest=guestState();
+  if((state.importedDevices||[]).includes(guest.deviceId))return;
+  if(!confirm('Добавить локальные коллекции в аккаунт и использовать профиль персонажа с этого устройства? Существующие коллекции аккаунта сохранятся.'))return;
+  if(state.collections.length+guest.collections.length>200)return toast('Слишком много коллекций');
+  const transferred=guest.collections.map(c=>({...c,id:uid()}));state.collections.push(...transferred);
+  state.profile=guest.profile;state.importedDevices=[...(state.importedDevices||[]),guest.deviceId];
+  state.activeCollection=transferred[0].id;selected=activeCollection().selected;save();render();toast('Локальные данные добавлены в аккаунт');
+}
+function renderList(query){const matches=state.creatures.filter(c=>(c.name+' '+c.subtitle).toLocaleLowerCase().includes(query.toLocaleLowerCase()));return matches.map(c=>`<button class="creature-card" data-action="open" data-id="${esc(c.id)}"><span class="sigil">◇</span><span><strong>${esc(c.name)}</strong><small>${esc(c.subtitle || c.type || 'Существо')}</small></span><span class="chev">›</span></button>`).join('') || `<div class="empty">${state.creatures.length?'Существа не найдены':'В этой коллекции пока нет существ. Создайте карточку или импортируйте её.'}</div>`;}
 function profileEditor(){const p=state.profile;openModal(`<form id="profile-form">${modalHead('КОМПАНЬОНЫ','Ваш персонаж')}${field('name','Имя',p.name)}<div class="form-grid"><div>${field('level','Уровень персонажа',p.level,'number')}</div><div>${field('spellLevel','Уровень ячейки',p.spellLevel,'number')}</div></div><label for="spellAbility">Заклинательная характеристика</label><select id="spellAbility" name="spellAbility">${ABILITIES.map(([key,label])=>`<option value="${key}" ${p.spellAbility===key?'selected':''}>${label}</option>`).join('')}</select><p class="note">Бонус владения рассчитывается по уровню; [CHAR] — бонус атаки заклинанием, [CHA] — модификатор Харизмы.</p><h3 class="serif">Характеристики</h3><div class="form-grid">${ABILITIES.map(([key,label])=>`<div>${field(key,`${label} · [${key}]`,p.abilities?.[key]??10,'number')}</div>`).join('')}</div><div class="form-actions"><button class="primary-btn" type="submit">Сохранить</button></div></form>`);modal.querySelector('form').onsubmit=e=>{e.preventDefault();const d=formData(e.target),level=Number(d.level),spellLevel=Number(d.spellLevel);if(!Number.isInteger(level)||level<1||level>20||!Number.isInteger(spellLevel)||spellLevel<1||spellLevel>9)return toast('Уровень персонажа: 1–20; ячейки: 1–9');const abilities={};for(const [key] of ABILITIES){const value=Number(d[key]);if(!Number.isInteger(value)||value<1||value>30)return toast('Характеристики должны быть от 1 до 30');abilities[key]=value;}state.profile={name:d.name.trim()||'Мой персонаж',level,spellLevel,spellAbility:d.spellAbility,abilities};save();closeModal();render();};}
 function renderChoices(creature){
   const vars=creature.variables||{};
@@ -216,7 +390,7 @@ function renderQuickInfo(c){
   return `<div class="quick-info"><div class="quick-head"><h2>Защита</h2><button class="text-btn" data-action="edit-defenses">✎ Изменить</button></div>${groups.length?`<div class="defense-grid">${groups.map(([key,title])=>`<div class="defense-panel panel"><h3>${title}</h3><div class="icon-grid">${c.defenses[key].map(item=>iconTile(defenseIcon(item),item)).join('')}</div></div>`).join('')}</div>`:''}</div>`;
 }
 
-function renderCreature(c){return `<header class="topbar"><button class="icon-btn" data-action="library" aria-label="К списку">‹</button><strong>Компаньоны</strong><button class="soft-btn" data-action="new-section">＋ Раздел</button><button class="icon-btn" data-action="more" aria-label="Настройки карточки">⋯</button></header><div class="hero"><div class="hero-actions"><button class="soft-btn" data-action="edit-creature">✎ Изменить</button>${safeHref(c.source)?`<a class="text-btn" href="${esc(safeHref(c.source))}" target="_blank" rel="noopener noreferrer">↗ Источник</a>`:''}${c.battleFamiliar?.active?'<span class="tag">⚔ Боевой фамильяр</span>':''}</div><div class="hero-inner"><div class="eyebrow">${esc(c.type||'Существо')}</div><h1>${esc(c.name)}</h1>${c.subtitle?`<p class="latin">${esc(c.subtitle)}</p>`:''}<p class="summary">${renderDescription(c.summary)}</p></div><svg class="hero-mark" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M32 2 58 18v29L32 62 6 47V18zM32 2 18 29l14 33 14-33L32 2ZM6 18l12 11L6 47m52-29L46 29l12 18M18 29h28"/></svg></div><main class="content">${renderChoices(c)}<section class="section"><div class="section-heading"><h2>Боевые показатели</h2><button class="text-btn" data-action="edit-metrics">＋ Показатель</button></div><div class="metrics"><button class="panel metric metric-perception" data-action="edit-perception" aria-label="Пассивное восприятие ${esc(perceptionValue(c))}. Изменить значение"><svg aria-hidden="true"><use href="/icons.svg#eye"></use></svg><small>Восприятие</small><strong>${esc(perceptionValue(c))}</strong></button>${c.metrics.map((m,i)=>`<button class="panel metric" data-action="${isHpMetric(m)?'open-hp':'edit-metric'}" data-index="${i}" aria-label="${isHpMetric(m)?'Изменить хиты':'Формула: '+esc(m.label)}"><span class="symbol">${esc(m.icon||'◇')}</span><small>${esc(m.label)}</small><strong>${esc(displayMetric(m,c))}</strong></button>`).join('')}</div>${renderAuxiliaryMetrics(c)}</section>${renderQuickInfo(c)}${c.sections.map((s,i)=>renderSection(s,i)).join('')}<button class="soft-btn full add-section" data-action="new-section">＋ Добавить раздел</button></main>`;}
+function renderCreature(c){return `<header class="topbar"><button class="icon-btn" data-action="library" aria-label="К списку">‹</button><strong>${esc(activeCollection().name)}</strong><button class="soft-btn" data-action="new-section">＋ Раздел</button><button class="icon-btn" data-action="more" aria-label="Настройки карточки">⋯</button></header><p class="storage-note" data-sync-status role="status">${esc(syncStatus())}</p><div class="hero"><div class="hero-actions"><button class="soft-btn" data-action="edit-creature">✎ Изменить</button>${safeHref(c.source)?`<a class="text-btn" href="${esc(safeHref(c.source))}" target="_blank" rel="noopener noreferrer">↗ Источник</a>`:''}${c.battleFamiliar?.active?'<span class="tag">⚔ Боевой фамильяр</span>':''}</div><div class="hero-inner"><div class="eyebrow">${esc(c.type||'Существо')}</div><h1>${esc(c.name)}</h1>${c.subtitle?`<p class="latin">${esc(c.subtitle)}</p>`:''}<p class="summary">${renderDescription(c.summary)}</p></div><svg class="hero-mark" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M32 2 58 18v29L32 62 6 47V18zM32 2 18 29l14 33 14-33L32 2ZM6 18l12 11L6 47m52-29L46 29l12 18M18 29h28"/></svg></div><main class="content">${renderChoices(c)}<section class="section"><div class="section-heading"><h2>Боевые показатели</h2><button class="text-btn" data-action="edit-metrics">＋ Показатель</button></div><div class="metrics"><button class="panel metric metric-perception" data-action="edit-perception" aria-label="Пассивное восприятие ${esc(perceptionValue(c))}. Изменить значение"><svg aria-hidden="true"><use href="/icons.svg#eye"></use></svg><small>Восприятие</small><strong>${esc(perceptionValue(c))}</strong></button>${c.metrics.map((m,i)=>`<button class="panel metric" data-action="${isHpMetric(m)?'open-hp':'edit-metric'}" data-index="${i}" aria-label="${isHpMetric(m)?'Изменить хиты':'Формула: '+esc(m.label)}"><span class="symbol">${esc(m.icon||'◇')}</span><small>${esc(m.label)}</small><strong>${esc(displayMetric(m,c))}</strong></button>`).join('')}</div>${renderAuxiliaryMetrics(c)}</section>${renderQuickInfo(c)}${c.sections.map((s,i)=>renderSection(s,i)).join('')}<button class="soft-btn full add-section" data-action="new-section">＋ Добавить раздел</button></main>`;}
 function renderSection(s,index){
   let body='';
   if(s.kind==='cards')body=s.items.filter(item=>!item.onlyVariable||variablesFor(current())[item.onlyVariable]===1).map(item=>{
@@ -366,17 +540,54 @@ function showRoll(sectionId,itemId,rollIndex){
 }
 function showInlineRoll(button){const title=button.closest('.ability')?.querySelector('h3')?.textContent||button.closest('.info-entry')?.querySelector('strong')?.textContent||'Бросок';showDiceResult(title,button.dataset.formula);}
 function showStatRoll(sectionId,index,kind){const row=section(sectionId)?.items[index];if(!row)return;const bonus=statValues(row,current())[kind];if(!Number.isInteger(bonus))return toast('Проверьте формулу характеристики');showDiceResult(`${row.label} · ${kind==='mod'?'Проверка':'Спасбросок'}`,`1d20${bonus>=0?'+':''}${bonus}`);}
-function importUrl(){openModal(`<form id="url-form">${modalHead('ИМПОРТ','Импорт с сайта')}${field('url','Ссылка на dnd.su','','url')}<p class="note">После импорта проверьте карточку: формат страниц сайта может меняться.</p><button class="primary-btn full" type="submit">Импортировать</button></form>`);modal.querySelector('form').onsubmit=async e=>{e.preventDefault();const button=e.target.querySelector('button[type=submit]');button.disabled=true;button.textContent='Загружаю…';try{const response=await fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:e.target.elements.namedItem('url').value})});const data=await response.json();if(!response.ok)throw Error(data.error||'Не удалось импортировать');data.id=uid();data.sections=(data.sections||[]).map(s=>({...s,id:uid(),items:s.items.map(item=>({...item,id:item.id||uid()}))}));data.metrics=data.metrics||[];data.sourceNotesChecked=true;upgradeCreature(data);state.creatures.unshift(data);selected=data.id;save();closeModal();render();toast('Карточка импортирована');}catch(err){toast(err.message);}finally{button.disabled=false;button.textContent='Импортировать';}};}
-function exportJson(){const blob=new Blob([JSON.stringify({version:3,profile:state.profile,creatures:state.creatures},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='companions.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function importUrl(){openModal(`<form id="url-form">${modalHead('ИМПОРТ','Импорт с сайта')}${field('url','Ссылка на dnd.su','','url')}<p class="note">После импорта проверьте карточку: формат страниц сайта может меняться.</p><button class="primary-btn full" type="submit">Импортировать</button></form>`);modal.querySelector('form').onsubmit=async e=>{e.preventDefault();const button=e.target.querySelector('button[type=submit]');button.disabled=true;button.textContent='Загружаю…';const owner=state,collection=activeCollection();try{const response=await fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:e.target.elements.namedItem('url').value})});const data=await response.json();if(leavingAccount||state!==owner||activeCollection()!==collection)return;if(!response.ok)throw Error(data.error||'Не удалось импортировать');data.id=uid();data.sections=(data.sections||[]).map(s=>({...s,id:uid(),items:s.items.map(item=>({...item,id:item.id||uid()}))}));data.metrics=data.metrics||[];data.sourceNotesChecked=true;upgradeCreature(data);state.creatures.unshift(data);selected=data.id;save();closeModal();render();toast('Карточка импортирована');}catch(err){toast(err.message);}finally{button.disabled=false;button.textContent='Импортировать';}};}
+function exportJson(all=true){
+  activeCollection().selected=selected;
+  const data=all?state:{version:3,profile:state.profile,creatures:state.creatures};
+  const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
+  const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;
+  a.download=all?'companions-collections.json':'companions.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function validImportedProfile(data){
+  if(data.profile&&Number.isInteger(data.profile.level)&&data.profile.level>=1&&data.profile.level<=20&&Number.isInteger(data.profile.spellLevel)&&data.profile.spellLevel>=1&&data.profile.spellLevel<=9&&ABILITIES.some(([key])=>key===data.profile.spellAbility)&&ABILITIES.every(([key])=>Number.isInteger(data.profile.abilities?.[key])&&data.profile.abilities[key]>=1&&data.profile.abilities[key]<=30))return data.profile;
+  return null;
+}
+function importData(data){
+  const importedProfile=validImportedProfile(data);
+  if(Array.isArray(data.collections)){
+    if(!data.collections.length||state.collections.length+data.collections.length>200)throw Error('Некорректное количество коллекций');
+    const collections=data.collections.map(c=>{
+      if(!c||typeof c.name!=='string'||!c.name.trim()||c.name.length>100||!Array.isArray(c.creatures))throw Error('Неверный формат коллекции');
+      const creatures=c.creatures.length?normalizeImport(c.creatures):[];creatures.forEach(upgradeCreature);
+      return {id:uid(),name:c.name.trim(),creatures,selected:null};
+    });
+    if(importedProfile)state.profile=importedProfile;
+    activeCollection().selected=selected;state.collections.push(...collections);state.activeCollection=collections[0].id;selected=null;
+    return `Добавлено коллекций: ${collections.length}`;
+  }
+  const items=Array.isArray(data.creatures)&&!data.creatures.length?[]:normalizeImport(data);items.forEach(upgradeCreature);
+  if(importedProfile)state.profile=importedProfile;
+  state.creatures.unshift(...items);if(items.length)selected=items[0].id;
+  return `Импортировано: ${items.length}`;
+}
 function normalizeImport(data){const creatures=Array.isArray(data)?data:Array.isArray(data.creatures)?data.creatures:[data];if(!creatures.length||creatures.some(c=>!c||typeof c.name!=='string'||!Array.isArray(c.sections)))throw Error('Неверный формат JSON');return creatures.map(c=>({...c,id:uid(),variables:c.variables||{},metrics:c.metrics||[],choices:Array.isArray(c.choices)?c.choices.map(choice=>({...choice,id:uid()})):[],sections:c.sections.map(s=>({...s,id:uid(),kind:['cards','info','stats'].includes(s.kind)?s.kind:'info',items:Array.isArray(s.items)?s.items.map(item=>({...item,id:uid()})):[]}))}));}
-document.querySelector('#json-file').addEventListener('change',async e=>{const file=e.target.files[0];if(!file)return;try{const data=JSON.parse(await file.text()),items=normalizeImport(data);if(data.profile&&Number.isInteger(data.profile.level)&&Number.isInteger(data.profile.spellLevel)&&ABILITIES.every(([key])=>Number.isFinite(Number(data.profile.abilities?.[key]))))state.profile=data.profile;items.forEach(upgradeCreature);state.creatures.unshift(...items);selected=items[0].id;save();render();recoverSourceNotes(current());toast(`Импортировано: ${items.length}`);}catch(err){toast(err.message);}e.target.value='';});
+document.querySelector('#json-file').addEventListener('change',async e=>{
+  const file=e.target.files[0];if(!file)return;
+  const owner=state,collection=activeCollection();
+  try{
+    if(file.size>5_000_000)throw Error('Файл превышает 5 МБ');
+    const data=JSON.parse(await file.text());
+    if(leavingAccount||state!==owner||activeCollection()!==collection)return;
+    if(!data||typeof data!=='object')throw Error('Неверный формат JSON');
+    const message=importData(data);save();render();recoverSourceNotes(current());toast(message);
+  }catch(err){toast(err.message);}e.target.value='';
+});
 document.addEventListener('change',e=>{
   if(e.target.id==='battle-familiar-toggle'){toggleBattleFamiliar(current(),e.target.checked);save();closeModal();render();return;}
   if(e.target.classList.contains('choice-select')){const c=current(),choice=c.choices.find(x=>x.id===e.target.dataset.choice);if(choice){choice.selected=e.target.value;if(c.battleFamiliar?.active&&choice.options.some(o=>o.key==='POWERFUL')){c.battleFamiliar.form=choice.selected;const tempHp=battleFamiliarTempHp(c);if(tempHp!==null&&(!c.battleFamiliar.tempGranted||c.hpTemp===c.battleFamiliar.lastTempHp)){c.hpTemp=tempHp;c.battleFamiliar.tempGranted=true;c.battleFamiliar.lastTempHp=tempHp;toast(`Получено временных хитов: ${tempHp}`);}}save();render();}}
   if(e.target.classList.contains('var-select')){const key=e.target.dataset.var,c=current();if(c){c.variables ||= {};c.variables[key]=Number(e.target.value);if(c.battleFamiliar?.active&&key==='SLOT'){c.battleFamiliar.slot=Number(e.target.value);const tempHp=battleFamiliarTempHp(c);if(tempHp!==null&&(!c.battleFamiliar.tempGranted||c.hpTemp===c.battleFamiliar.lastTempHp)){c.hpTemp=tempHp;c.battleFamiliar.tempGranted=true;c.battleFamiliar.lastTempHp=tempHp;}}save();render();}}
 });
 document.addEventListener('input',e=>{if(e.target.id==='search')document.querySelector('#library-list').innerHTML=renderList(e.target.value);});
-document.addEventListener('click',e=>{const button=e.target.closest('[data-action]');if(!button)return;const a=button.dataset.action,sid=button.dataset.section,id=button.dataset.item,index=button.dataset.index===''?null:Number(button.dataset.index);if(a==='close')closeModal();else if(a==='library'){selected=null;save();render();}else if(a==='open'){selected=button.dataset.id;save();render();recoverSourceNotes(current());}else if(a==='edit-profile')profileEditor();else if(a==='add-choice')choiceEditor();else if(a==='edit-choice')choiceEditor(button.dataset.choice);else if(a==='new-creature')creatureEditor(true);else if(a==='edit-creature')creatureEditor();else if(a==='new-section')sectionEditor();else if(a==='edit-section')sectionEditor(sid);else if(a==='add-item'){section(sid).kind==='cards'?cardEditor(sid):section(sid).kind==='info'?infoEditor(sid):statEditor(sid);}else if(a==='edit-card')cardEditor(sid,id);else if(a==='edit-info')infoEditor(sid,index);else if(a==='edit-stat')statEditor(sid,index);else if(a==='roll-stat-check')showStatRoll(sid,index,'mod');else if(a==='roll-stat-save')showStatRoll(sid,index,'save');else if(a==='edit-perception')perceptionEditor();else if(a==='edit-speeds')speedsEditor();else if(a==='edit-defenses')defensesEditor();else if(a==='toggle-icon'){const wasOpen=button.classList.contains('show-label');document.querySelectorAll('.icon-tile.show-label').forEach(tile=>{tile.classList.remove('show-label');tile.setAttribute('aria-expanded','false');});if(!wasOpen){button.classList.add('show-label');button.setAttribute('aria-expanded','true');const caption=button.querySelector('.icon-caption');if(button.closest('.aux-metrics')){caption.style.position='fixed';caption.style.bottom='auto';caption.style.transform='none';caption.style.left='0px';caption.style.top='0px';const tile=button.getBoundingClientRect(),size=caption.getBoundingClientRect();caption.style.left=`${Math.max(8,Math.min(tile.left+(tile.width-size.width)/2,window.innerWidth-size.width-8))}px`;caption.style.top=`${tile.top-size.height-8<8?tile.bottom+8:tile.top-size.height-8}px`;}else{caption.style.transform='translateX(-50%)';const bounds=caption.getBoundingClientRect(),shift=Math.max(8-bounds.left,Math.min(0,window.innerWidth-8-bounds.right));caption.style.transform=`translateX(calc(-50% + ${shift}px))`; } }}else if(a==='edit-metrics')metricsEditor();else if(a==='edit-metric')metricEditor(index);else if(a==='open-hp')hpCalculator();else if(a==='edit-hp-formula')metricEditor(current().metrics.findIndex(isHpMetric));else if(a==='more')showMore();else if(a==='reset-all')resetAll();else if(a==='roll-inline')showInlineRoll(button);else if(a==='roll')showRoll(sid,id,Number(button.dataset.roll));else if(a==='use-ability'){const item=section(sid).items.find(x=>x.id===id);if(item&&item.usesRemaining>0){item.usesRemaining--;save();render();}}else if(a==='reset-ability'){const item=section(sid).items.find(x=>x.id===id);if(item&&Number.isInteger(item.usesMax)){item.usesRemaining=item.usesMax;save();render();}}else if(a==='hp-key'){const input=modal.querySelector('#hp-amount');if(input.value.length<32)input.value+=button.dataset.key;}else if(a==='hp-backspace'){const input=modal.querySelector('#hp-amount');input.value=input.value.slice(0,-1);}else if(a==='hp-apply')applyHp(button.dataset.mode);else if(a==='import-url')importUrl();else if(a==='import-json')document.querySelector('#json-file').click();else if(a==='export-json')exportJson();else if(a==='add-roll')document.querySelector('#roll-fields').insertAdjacentHTML('beforeend',rollRow());else if(a==='add-variable')document.querySelector('#variable-fields').insertAdjacentHTML('beforeend',variableRow('',0));else if(a==='add-choice-option')document.querySelector('#choice-options').insertAdjacentHTML('beforeend',choiceOptionRow());else if(a==='add-metric')metricEditor();else if(a==='remove-row')button.parentElement.remove();else if(a==='delete-creature'){if(confirm(`Удалить «${current().name}»? Это действие нельзя отменить.`)){state.creatures=state.creatures.filter(c=>c.id!==selected);selected=null;save();closeModal();render();}}else if(a==='delete-section'){if(confirm('Удалить раздел?')){current().sections=current().sections.filter(s=>s.id!==modal.dataset.section);save();closeModal();render();}}else if(a==='delete-card'){if(confirm('Удалить способность?')){const s=section(modal.dataset.section);s.items=s.items.filter(x=>x.id!==modal.dataset.item);save();closeModal();render();}}else if(a==='delete-choice'){if(confirm('Удалить параметр? Формулы с его переменными придётся поправить вручную.')){const id=modal.dataset.choice,c=current(),removed=c.choices.find(choice=>choice.id===id),keys=new Set((removed?.options||[]).map(option=>option.key));c.choices=c.choices.filter(choice=>choice.id!==id);for(const section of c.sections)for(const item of section.items)if(keys.has(item.onlyVariable))item.onlyVariable='';save();closeModal();render();}}else if(a==='delete-metric'){current().metrics.splice(Number(modal.dataset.index),1);save();closeModal();render();}else if(a==='delete-info'||a==='delete-stat'){const s=section(modal.dataset.section);s.items.splice(Number(modal.dataset.index),1);save();closeModal();render();}else if(a==='move-section-inline'){const list=current().sections,at=list.findIndex(s=>s.id===sid),to=at+Number(button.dataset.direction);if(to>=0&&to<list.length){[list[at],list[to]]=[list[to],list[at]];save();render();}}else if(a==='move-section'){const list=current().sections,at=list.findIndex(s=>s.id===modal.dataset.section),to=at+Number(button.dataset.direction);if(to>=0&&to<list.length){[list[at],list[to]]=[list[to],list[at]];save();closeModal();render();}}});
+document.addEventListener('click',e=>{const button=e.target.closest('[data-action]');if(!button)return;const a=button.dataset.action,sid=button.dataset.section,id=button.dataset.item,index=button.dataset.index===''?null:Number(button.dataset.index);if(a==='login')startLogin();else if(a==='logout')logout();else if(a==='collections')showCollections();else if(a==='new-collection')collectionEditor(true);else if(a==='edit-collection')collectionEditor();else if(a==='delete-collection')deleteCollection();else if(a==='switch-collection')switchCollection(button.dataset.id);else if(a==='retry-sync'){if(conflict)toast('Сначала экспортируйте правки и загрузите актуальную версию с сервера');else flushSync();}else if(a==='reload-account')reloadAccount();else if(a==='transfer-guest')transferGuest();else if(a==='export-current')exportJson(false);else if(a==='close')closeModal();else if(a==='library'){selected=null;save();render();}else if(a==='open'){selected=button.dataset.id;save();render();recoverSourceNotes(current());}else if(a==='edit-profile')profileEditor();else if(a==='add-choice')choiceEditor();else if(a==='edit-choice')choiceEditor(button.dataset.choice);else if(a==='new-creature')creatureEditor(true);else if(a==='edit-creature')creatureEditor();else if(a==='new-section')sectionEditor();else if(a==='edit-section')sectionEditor(sid);else if(a==='add-item'){section(sid).kind==='cards'?cardEditor(sid):section(sid).kind==='info'?infoEditor(sid):statEditor(sid);}else if(a==='edit-card')cardEditor(sid,id);else if(a==='edit-info')infoEditor(sid,index);else if(a==='edit-stat')statEditor(sid,index);else if(a==='roll-stat-check')showStatRoll(sid,index,'mod');else if(a==='roll-stat-save')showStatRoll(sid,index,'save');else if(a==='edit-perception')perceptionEditor();else if(a==='edit-speeds')speedsEditor();else if(a==='edit-defenses')defensesEditor();else if(a==='toggle-icon'){const wasOpen=button.classList.contains('show-label');document.querySelectorAll('.icon-tile.show-label').forEach(tile=>{tile.classList.remove('show-label');tile.setAttribute('aria-expanded','false');});if(!wasOpen){button.classList.add('show-label');button.setAttribute('aria-expanded','true');const caption=button.querySelector('.icon-caption');if(button.closest('.aux-metrics')){caption.style.position='fixed';caption.style.bottom='auto';caption.style.transform='none';caption.style.left='0px';caption.style.top='0px';const tile=button.getBoundingClientRect(),size=caption.getBoundingClientRect();caption.style.left=`${Math.max(8,Math.min(tile.left+(tile.width-size.width)/2,window.innerWidth-size.width-8))}px`;caption.style.top=`${tile.top-size.height-8<8?tile.bottom+8:tile.top-size.height-8}px`;}else{caption.style.transform='translateX(-50%)';const bounds=caption.getBoundingClientRect(),shift=Math.max(8-bounds.left,Math.min(0,window.innerWidth-8-bounds.right));caption.style.transform=`translateX(calc(-50% + ${shift}px))`; } }}else if(a==='edit-metrics')metricsEditor();else if(a==='edit-metric')metricEditor(index);else if(a==='open-hp')hpCalculator();else if(a==='edit-hp-formula')metricEditor(current().metrics.findIndex(isHpMetric));else if(a==='more')showMore();else if(a==='reset-all')resetAll();else if(a==='roll-inline')showInlineRoll(button);else if(a==='roll')showRoll(sid,id,Number(button.dataset.roll));else if(a==='use-ability'){const item=section(sid).items.find(x=>x.id===id);if(item&&item.usesRemaining>0){item.usesRemaining--;save();render();}}else if(a==='reset-ability'){const item=section(sid).items.find(x=>x.id===id);if(item&&Number.isInteger(item.usesMax)){item.usesRemaining=item.usesMax;save();render();}}else if(a==='hp-key'){const input=modal.querySelector('#hp-amount');if(input.value.length<32)input.value+=button.dataset.key;}else if(a==='hp-backspace'){const input=modal.querySelector('#hp-amount');input.value=input.value.slice(0,-1);}else if(a==='hp-apply')applyHp(button.dataset.mode);else if(a==='import-url')importUrl();else if(a==='import-json')document.querySelector('#json-file').click();else if(a==='export-json')exportJson();else if(a==='add-roll')document.querySelector('#roll-fields').insertAdjacentHTML('beforeend',rollRow());else if(a==='add-variable')document.querySelector('#variable-fields').insertAdjacentHTML('beforeend',variableRow('',0));else if(a==='add-choice-option')document.querySelector('#choice-options').insertAdjacentHTML('beforeend',choiceOptionRow());else if(a==='add-metric')metricEditor();else if(a==='remove-row')button.parentElement.remove();else if(a==='delete-creature'){if(confirm(`Удалить «${current().name}»? Это действие нельзя отменить.`)){state.creatures=state.creatures.filter(c=>c.id!==selected);selected=null;save();closeModal();render();}}else if(a==='delete-section'){if(confirm('Удалить раздел?')){current().sections=current().sections.filter(s=>s.id!==modal.dataset.section);save();closeModal();render();}}else if(a==='delete-card'){if(confirm('Удалить способность?')){const s=section(modal.dataset.section);s.items=s.items.filter(x=>x.id!==modal.dataset.item);save();closeModal();render();}}else if(a==='delete-choice'){if(confirm('Удалить параметр? Формулы с его переменными придётся поправить вручную.')){const id=modal.dataset.choice,c=current(),removed=c.choices.find(choice=>choice.id===id),keys=new Set((removed?.options||[]).map(option=>option.key));c.choices=c.choices.filter(choice=>choice.id!==id);for(const section of c.sections)for(const item of section.items)if(keys.has(item.onlyVariable))item.onlyVariable='';save();closeModal();render();}}else if(a==='delete-metric'){current().metrics.splice(Number(modal.dataset.index),1);save();closeModal();render();}else if(a==='delete-info'||a==='delete-stat'){const s=section(modal.dataset.section);s.items.splice(Number(modal.dataset.index),1);save();closeModal();render();}else if(a==='move-section-inline'){const list=current().sections,at=list.findIndex(s=>s.id===sid),to=at+Number(button.dataset.direction);if(to>=0&&to<list.length){[list[at],list[to]]=[list[to],list[at]];save();render();}}else if(a==='move-section'){const list=current().sections,at=list.findIndex(s=>s.id===modal.dataset.section),to=at+Number(button.dataset.direction);if(to>=0&&to<list.length){[list[at],list[to]]=[list[to],list[at]];save();closeModal();render();}}});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
-render();
-recoverSourceNotes(current());
+bootstrap();

@@ -4,6 +4,13 @@ services:
     restart: unless-stopped
     expose:
       - "8000"
+    environment:
+      APP_ORIGIN: ${APP_ORIGIN:-}
+      YANDEX_CLIENT_ID: ${YANDEX_CLIENT_ID:-}
+      YANDEX_CLIENT_SECRET: ${YANDEX_CLIENT_SECRET:-}
+      DATABASE_PATH: /app/data/pet-book.sqlite3
+    volumes:
+      - app_data:/app/data
 
   caddy:
     image: caddy:2-alpine
@@ -22,5 +29,6 @@ services:
       - caddy_config:/config
 
 volumes:
+  app_data:
   caddy_data:
   caddy_config:
