@@ -33,15 +33,10 @@ function battleFamiliarTemplate() {
     ]
   };
 }
-const sample = {
-  id: uid(), name: 'Боевой фамильяр', subtitle: 'Battle Familiar', type: 'Фамильяр',
-  summary: 'Средний · Нейтральный\nИсчадие, Небожитель или Фея (на ваш выбор)', source: 'https://next.dnd.su/bestiary/35656-battle-familiar/',
-  ...battleFamiliarTemplate()
-};
 let state;
 let storageAvailable = true;
 try { state = JSON.parse(localStorage.getItem(KEY)); } catch { state = null; storageAvailable = false; }
-if (!state || !Array.isArray(state.creatures)) state = {creatures:[sample], selected:null};
+if (!state || !Array.isArray(state.creatures)) state = {creatures:[], selected:null};
 const ABILITIES = [['STR','СИЛ'],['DEX','ЛОВ'],['CON','ТЕЛ'],['INT','ИНТ'],['WIS','МДР'],['CHA','ХАР']];
 const defaultProfile = () => ({name:'Мой персонаж',level:5,spellLevel:3,spellAbility:'CHA',abilities:{STR:10,DEX:10,CON:10,INT:10,WIS:10,CHA:14}});
 state.profile ||= defaultProfile();
@@ -216,7 +211,10 @@ function renderAuxiliaryMetrics(c){
   const speeds=SPEED_MODES.map(([key,label,icon])=>{const entry=c.speeds?.[key],value=entry&&speedValue(entry,c);return value===null||value===undefined?'':iconTile(icon,label,`${value} фт.`,entry.note||'');}).join('');
   return `<div class="aux-metrics panel"><div class="icon-grid">${speeds}</div><button class="aux-edit" type="button" data-action="edit-speeds" aria-label="Изменить скорость" title="Изменить скорость">✎</button></div>`;
 }
-function renderQuickInfo(c){const groups=[['damageImmunities','Иммунитет к урону'],['conditionImmunities','Иммунитет к состояниям'],['resistances','Сопротивление урону'],['vulnerabilities','Уязвимости']];return `<div class="quick-info"><div class="quick-head"><h2>Защита</h2><button class="text-btn" data-action="edit-defenses">✎ Изменить</button></div><div class="defense-grid">${groups.map(([key,title])=>{const items=c.defenses?.[key]||[];return `<div class="defense-panel panel"><h3>${title}</h3>${items.length?`<div class="icon-grid">${items.map(item=>iconTile(defenseIcon(item),item)).join('')}</div>`:'<p class="quick-empty">Не указаны</p>'}</div>`;}).join('')}</div></div>`;}
+function renderQuickInfo(c){
+  const groups=[['damageImmunities','Иммунитет к урону'],['conditionImmunities','Иммунитет к состояниям'],['resistances','Сопротивление урону'],['vulnerabilities','Уязвимости']].filter(([key])=>(c.defenses?.[key]||[]).length>0);
+  return `<div class="quick-info"><div class="quick-head"><h2>Защита</h2><button class="text-btn" data-action="edit-defenses">✎ Изменить</button></div>${groups.length?`<div class="defense-grid">${groups.map(([key,title])=>`<div class="defense-panel panel"><h3>${title}</h3><div class="icon-grid">${c.defenses[key].map(item=>iconTile(defenseIcon(item),item)).join('')}</div></div>`).join('')}</div>`:''}</div>`;
+}
 
 function renderCreature(c){return `<header class="topbar"><button class="icon-btn" data-action="library" aria-label="К списку">‹</button><strong>Компаньоны</strong><button class="soft-btn" data-action="new-section">＋ Раздел</button><button class="icon-btn" data-action="more" aria-label="Настройки карточки">⋯</button></header><div class="hero"><div class="hero-actions"><button class="soft-btn" data-action="edit-creature">✎ Изменить</button>${safeHref(c.source)?`<a class="text-btn" href="${esc(safeHref(c.source))}" target="_blank" rel="noopener noreferrer">↗ Источник</a>`:''}${c.battleFamiliar?.active?'<span class="tag">⚔ Боевой фамильяр</span>':''}</div><div class="hero-inner"><div class="eyebrow">${esc(c.type||'Существо')}</div><h1>${esc(c.name)}</h1>${c.subtitle?`<p class="latin">${esc(c.subtitle)}</p>`:''}<p class="summary">${renderDescription(c.summary)}</p></div><svg class="hero-mark" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M32 2 58 18v29L32 62 6 47V18zM32 2 18 29l14 33 14-33L32 2ZM6 18l12 11L6 47m52-29L46 29l12 18M18 29h28"/></svg></div><main class="content">${renderChoices(c)}<section class="section"><div class="section-heading"><h2>Боевые показатели</h2><button class="text-btn" data-action="edit-metrics">＋ Показатель</button></div><div class="metrics"><button class="panel metric metric-perception" data-action="edit-perception" aria-label="Пассивное восприятие ${esc(perceptionValue(c))}. Изменить значение"><svg aria-hidden="true"><use href="/icons.svg#eye"></use></svg><small>Восприятие</small><strong>${esc(perceptionValue(c))}</strong></button>${c.metrics.map((m,i)=>`<button class="panel metric" data-action="${isHpMetric(m)?'open-hp':'edit-metric'}" data-index="${i}" aria-label="${isHpMetric(m)?'Изменить хиты':'Формула: '+esc(m.label)}"><span class="symbol">${esc(m.icon||'◇')}</span><small>${esc(m.label)}</small><strong>${esc(displayMetric(m,c))}</strong></button>`).join('')}</div>${renderAuxiliaryMetrics(c)}</section>${renderQuickInfo(c)}${c.sections.map((s,i)=>renderSection(s,i)).join('')}<button class="soft-btn full add-section" data-action="new-section">＋ Добавить раздел</button></main>`;}
 function renderSection(s,index){
@@ -347,7 +345,14 @@ function applyHp(mode){
   try {amount=PetBookFormula.calculate(input.value,{}).total;}catch(err){return toast(err.message);}
   if(!Number.isInteger(amount)||amount<0)return toast('Введите целое число от 0');
   const previous=currentHp(c),temp=Math.max(0,Number(c.hpTemp)||0);
-  if(mode==='damage'){c.hpTemp=Math.max(0,temp-amount);c.hpCurrent=Math.max(0,previous-Math.max(0,amount-temp));if(temp>0&&c.hpTemp===0&&c.battleFamiliar?.active)toast('Временные хиты закончились — заклинание «Боевой фамильяр» оканчивается');}
+  if(mode==='damage'){
+    c.hpTemp=Math.max(0,temp-amount);
+    c.hpCurrent=Math.max(0,previous-Math.max(0,amount-temp));
+    if(temp>0&&c.hpTemp===0&&c.battleFamiliar?.active){
+      toggleBattleFamiliar(c,false);
+      toast('Временные хиты закончились — «Боевой фамильяр» отключён');
+    }
+  }
   if(mode==='heal')c.hpCurrent=Math.min(maximum,previous+amount);
   if(mode==='temp')c.hpTemp=Math.max(temp,amount);
   if(mode==='set')c.hpCurrent=Math.min(maximum,amount);

@@ -1,5 +1,5 @@
-const CACHE = 'pet-book-v20';
-const ASSETS = ['/', '/index.html', '/style.css?v=20', '/formulas.js', '/app.js?v=20', '/icon.svg', '/icons.svg', '/manifest.webmanifest'];
+const CACHE = 'pet-book-v21';
+const ASSETS = ['/', '/index.html', '/style.css?v=21', '/formulas.js', '/app.js?v=21', '/icon.svg', '/icons.svg', '/manifest.webmanifest'];
 self.addEventListener('install', event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)).then(() => self.skipWaiting())));
 self.addEventListener('activate', event => event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', event => {
