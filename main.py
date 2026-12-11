@@ -147,6 +147,30 @@ def parse_defense_items(value: str) -> list[str]:
     return [part.strip(" .") for part in re.split(r"[,;]", value) if part.strip(" .?")]
 
 
+def parse_skills(value: str) -> tuple[list[dict], list[str]]:
+    skills: list[dict] = []
+    leftovers: list[str] = []
+    for piece in re.split(r"[,;]", value):
+        piece = piece.strip(" .")
+        if not piece:
+            continue
+        match = re.match(r"^(.+?)\s*([+−-]?\d+)(?:\s*\(([^)]+)\))?$", piece)
+        if not match:
+            leftovers.append(piece)
+            continue
+        name = match.group(1).strip(" :—–.")
+        if not name:
+            leftovers.append(piece)
+            continue
+        bonus = int(match.group(2).replace("−", "-"))
+        entry: dict = {"label": name, "bonus": bonus}
+        note = (match.group(3) or "").strip()
+        if note:
+            entry["note"] = note
+        skills.append(entry)
+    return skills, leftovers
+
+
 def split_immunities(value: str, label: str = "Иммунитеты") -> tuple[list[str], list[str]]:
     damage, conditions = [], []
     for item in parse_defense_items(value):
@@ -299,6 +323,7 @@ def parse_creature(html: str, source_url: str) -> dict:
     perception: dict | None = None
     perception_bonus: int | None = None
     speeds: dict = {}
+    skills: list[dict] = []
     defenses = {"damageImmunities": [], "conditionImmunities": [], "resistances": [], "vulnerabilities": []}
     remaining_details: list[dict] = []
     for row in details:
@@ -323,17 +348,28 @@ def parse_creature(html: str, source_url: str) -> dict:
             defenses["resistances"].extend(item.replace("?", "").strip() for item in parse_defense_items(value))
         elif label.startswith("Уязвимост"):
             defenses["vulnerabilities"].extend(item.replace("?", "").strip() for item in parse_defense_items(value))
+        elif label == "Навыки":
+            found_skills, leftovers = parse_skills(value)
+            skills.extend(found_skills)
+            for skill in found_skills:
+                if skill["label"].casefold() == "восприятие":
+                    perception_bonus = skill["bonus"]
+            if perception_bonus is None:
+                skill_match = re.search(r"Восприятие\s*([+−-]\d+)", value, flags=re.IGNORECASE)
+                if skill_match:
+                    perception_bonus = int(skill_match.group(1).replace("−", "-"))
+            if leftovers:
+                remaining_details.append({"label": label, "value": ", ".join(leftovers)})
         else:
-            if label == "Навыки":
-                skill = re.search(r"Восприятие\s*([+-]\d+)", value, flags=re.IGNORECASE)
-                if skill:
-                    perception_bonus = int(skill.group(1))
             remaining_details.append(row)
     details = remaining_details
     if perception is None:
         perception = {"formula": "10 + [PERCEPTION_BONUS]" if perception_bonus is not None else "10 + [F_WIS]"}
-    if stats:
-        sections.insert(0, {"id": "", "title": "Характеристики", "kind": "stats", "items": stats})
+    if stats or skills:
+        stats_section: dict = {"id": "", "title": "Характеристики", "kind": "stats", "items": stats}
+        if skills:
+            stats_section["skills"] = skills
+        sections.insert(0, stats_section)
     if details:
         sections.insert(0, {"id": "", "title": "Сведения", "kind": "info", "items": details})
     if not sections:

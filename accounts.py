@@ -39,8 +39,8 @@ def normalize_username(username):
 
 
 def validate_password(password):
-    if not isinstance(password, str) or not 12 <= len(password) <= 128:
-        raise AuthError('Пароль должен содержать от 12 до 128 символов')
+    if not isinstance(password, str) or len(password) < 6:
+        raise AuthError('Пароль должен содержать не менее 6 символов')
 
 
 def password_key(password, salt):
@@ -167,7 +167,7 @@ class Store:
 
     def authenticate(self, username, password):
         username = normalize_username(username)
-        if not isinstance(password, str) or not 1 <= len(password) <= 128:
+        if not isinstance(password, str) or not password:
             raise AuthError('Неверный логин или пароль', 401)
         self.reserve_attempt('login:' + username, 10)
         with self.connect() as db:

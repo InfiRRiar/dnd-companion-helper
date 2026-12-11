@@ -144,9 +144,15 @@ class AccountsTest(unittest.TestCase):
 
     def test_password_validation_unicode_and_preserved_whitespace(self):
         client = self.guest()
-        for username, password in [('abc', 'short'), ('abc', 'a' * 129), ('друг', PASSWORD), ('a', PASSWORD), ('name<script>', PASSWORD), ('abc', None)]:
+        for username, password in [('abc', 'short'), ('друг', PASSWORD), ('a', PASSWORD), ('name<script>', PASSWORD), ('abc', None)]:
             with self.subTest(username=username, password_length=len(password) if isinstance(password, str) else None):
                 self.assertEqual(client.form('register', username, password)[0], 400)
+        self.assertEqual(client.form('register', 'sixchr', '123456')[0], 201)
+        self.assertEqual(client.request('POST', '/api/logout')[0], 200)
+        client.request('GET', '/api/session')
+        self.assertEqual(client.form('register', 'longpw', 'a' * 129)[0], 201)
+        self.assertEqual(client.request('POST', '/api/logout')[0], 200)
+        client.request('GET', '/api/session')
         password = '  пароль с пробелами 🐱  '
         self.assertEqual(client.form('register', 'spaces', password)[0], 201)
         self.assertEqual(client.request('POST', '/api/logout')[0], 200)
