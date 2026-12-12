@@ -41,11 +41,12 @@ class PageText(HTMLParser):
         self.blocks: list[tuple[str, str]] = []
         self.rich_blocks: list[str] = []
         self.names: dict[int, str] = {}
+        self.descriptions: dict[int, str] = {}
         self.buffer: list[str] = []
         self.active_tag: str | None = None
         self.hidden = 0
         self.sup_depth = 0
-        self.inline_tags: list[tuple[str, bool]] = []
+        self.inline_tags: list[tuple[str, bool, bool]] = []
         self.name_parts: list[str] = []
         self.name_active = False
 
@@ -54,14 +55,18 @@ class PageText(HTMLParser):
             self.hidden += 1
         if self.hidden:
             return
-        if tag in {"h1", "h2", "h3", "h4", "p", "li", "td"}:
+        if tag in {"h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "tr"}:
             self._flush()
             self.active_tag = tag
+        if tag in {"td", "th"} and self.active_tag == "tr" and self.buffer:
+            self.buffer.append(" | ")
+        if tag == "br":
+            self.buffer.append("\ufff3")
         if self.active_tag == "p" and tag in {"span", "strong", "i", "em"}:
             classes = dict(attrs).get("class", "") or ""
-            is_name = (tag == "span" and ("__feature-name" in classes or "__monster-attack__name" in classes or "__monster-reaction__name" in classes)) or (tag == "strong" and not "".join(self.buffer).strip())
+            is_name = not self.name_active and ((tag == "span" and ("__feature-name" in classes or "__monster-attack__name" in classes or "__monster-reaction__name" in classes)) or (tag == "strong" and not "".join(self.buffer).strip()))
             is_emphasis = tag in {"i", "em"} or (tag == "span" and ("__monster-attack__roll" in classes or "__monster-attack__piece" in classes))
-            self.inline_tags.append((tag, is_emphasis))
+            self.inline_tags.append((tag, is_emphasis, is_name))
             if is_name:
                 self.name_active = True
             if is_emphasis:
@@ -77,14 +82,15 @@ class PageText(HTMLParser):
             self.sup_depth = max(0, self.sup_depth - 1)
         if self.active_tag == "p" and tag in {"span", "strong", "i", "em"}:
             for index in range(len(self.inline_tags) - 1, -1, -1):
-                inline_tag, is_emphasis = self.inline_tags[index]
+                inline_tag, is_emphasis, is_name = self.inline_tags[index]
                 if inline_tag == tag:
                     del self.inline_tags[index]
                     if is_emphasis:
                         self.buffer.append("\ufff1")
+                    if is_name:
+                        self.buffer.append("\ufff2")
                     break
-            if tag in {"span", "strong"} and self.name_active:
-                self.name_active = False
+            self.name_active = any(entry[2] for entry in self.inline_tags)
         if tag == self.active_tag:
             self._flush()
 
@@ -100,17 +106,21 @@ class PageText(HTMLParser):
 
     def _flush(self) -> None:
         raw = " ".join(self.buffer)
-        value = re.sub(r"\s+", " ", raw.replace("\ufff0", "").replace("\ufff1", "")).strip()
-        rich = re.sub(r"\s+", " ", raw).replace("\ufff0", "\n*").replace("\ufff1", "*")
+        value = re.sub(r"\s+", " ", raw.replace("\ufff0", "").replace("\ufff1", "").replace("\ufff2", "").replace("\ufff3", " ")).strip()
+        rich = re.sub(r"\s+", " ", raw)
+        rich = re.sub(r"\ufff0\s*", "\ufff0", rich)
+        rich = re.sub(r"\s*\ufff1", "\ufff1", rich)
+        rich = rich.replace("\ufff0", "\n*").replace("\ufff1", "*").replace("\ufff3", "\n")
         value = normalize_dice_notation(re.sub(r"\s+([,;:.])", r"\1", value))
         rich = re.sub(r" *\n *", "\n", rich)
-        rich = re.sub(r"\* +", "*", re.sub(r" +\*", "*", rich))
         rich = normalize_dice_notation(re.sub(r"\s+([,;:.])", r"\1", rich).strip())
         if value and self.active_tag:
             if self.name_parts:
                 self.names[len(self.blocks)] = normalize_dice_notation(re.sub(r"\s+", " ", " ".join(self.name_parts)).strip())
+                if "\ufff2" in rich:
+                    self.descriptions[len(self.blocks)] = rich.split("\ufff2", 1)[1].lstrip(" .\n").strip()
             self.blocks.append((self.active_tag, value))
-            self.rich_blocks.append(rich)
+            self.rich_blocks.append(rich.replace("\ufff2", ""))
         self.buffer = []
         self.active_tag = None
         self.inline_tags = []
@@ -121,7 +131,8 @@ class PageText(HTMLParser):
 def parse_speeds(value: str) -> tuple[dict, list[str]]:
     speeds: dict[str, dict] = {}
     leftovers: list[str] = []
-    names = {"плавания": "swim", "плавание": "swim", "лазания": "climb", "лазание": "climb",
+    names = {"плавая": "swim", "летая": "fly", "лазая": "climb", "копая": "burrow",
+             "плавания": "swim", "плавание": "swim", "лазания": "climb", "лазание": "climb",
              "полёта": "fly", "полета": "fly", "полёт": "fly", "полет": "fly",
              "копания": "burrow", "копание": "burrow", "рытья": "burrow", "рытьё": "burrow", "рытье": "burrow",
              "ходьба": "walk", "ходьбы": "walk"}
@@ -144,7 +155,14 @@ def parse_speeds(value: str) -> tuple[dict, list[str]]:
 
 
 def parse_defense_items(value: str) -> list[str]:
-    return [part.strip(" .") for part in re.split(r"[,;]", value) if part.strip(" .?")]
+    # A qualifier after a list applies to the whole group, e.g. the three
+    # physical damage types "от немагических атак". Keep that group together.
+    result = []
+    for group in value.split(";"):
+        qualified = re.search(r"\b(?:от|кроме|пока|если|только)\b|\(", group, re.IGNORECASE)
+        parts = [group] if qualified else group.split(",")
+        result.extend(part.strip(" .") for part in parts if part.strip(" .?"))
+    return result
 
 
 def parse_skills(value: str) -> tuple[list[dict], list[str]]:
@@ -232,65 +250,122 @@ def parse_ability_rolls(description: str) -> tuple[list[dict], bool]:
     return rolls, uses_slot
 
 
+STAT_KEYS = ("СИЛ", "ЛОВ", "ТЕЛ", "ИНТ", "МДР", "ХАР")
+STAT_NAMES = ("Сила", "Ловкость", "Телосложение", "Интеллект", "Мудрость", "Харизма")
+
+
+def parse_stats(blocks: list[tuple[str, str]]) -> list[dict]:
+    """Accept 2014 score (modifier) and 2024 score/modifier/save layouts."""
+    text = " ".join(value for _, value in blocks).replace("|", " ")
+    text = text.translate(str.maketrans({"−": "-", "–": "-"}))
+    pattern = r"\b(СИЛ|ЛОВ|ТЕЛ|ИНТ|МДР|ХАР)\s+(\d+)\s*(?:\(\s*([+-]?\d+)\s*\)|([+-]?\d+)\s+([+-]?\d+))"
+    found = {}
+    for match in re.finditer(pattern, text, flags=re.IGNORECASE):
+        key, score, old_mod, mod, save = match.groups()
+        key = key.upper()
+        found.setdefault(key, {"label": key, "score": int(score), "mod": int(old_mod if old_mod is not None else mod),
+                               "save": int(old_mod if old_mod is not None else save)})
+    # Some 2014 tables put all six headers in one row and all six values in the next.
+    if re.search(r"СИЛ\s+ЛОВ\s+ТЕЛ\s+ИНТ\s+МДР\s+ХАР", text, re.IGNORECASE):
+        values = re.search(r"ХАР\s+((?:\d+\s*\([+-]?\d+\)\s*){6})", text, re.IGNORECASE)
+        if values:
+            for key, (score, mod) in zip(STAT_KEYS, re.findall(r"(\d+)\s*\(([+-]?\d+)\)", values.group(1))):
+                found[key] = {"label": key, "score": int(score), "mod": int(mod), "save": int(mod)}
+    for _, value in blocks:
+        if value.startswith("Спасброски"):
+            for index, key in enumerate(STAT_KEYS):
+                save = re.search(rf"\b(?:{key}|{STAT_NAMES[index]})\s*([+−–-]?\d+)", value, re.IGNORECASE)
+                if key in found and save:
+                    found[key]["save"] = int(save.group(1).translate(str.maketrans({"−": "-", "–": "-"})))
+    return [found[key] for key in STAT_KEYS if key in found]
+
+
 def parse_creature(html: str, source_url: str) -> dict:
     parser = PageText()
     parser.feed(html)
     parser._flush()
     blocks = parser.blocks
-    title = next((value for tag, value in blocks if tag in {"h1", "h2"} and "[" in value and "]" in value), None)
+    title_index = next((i for i, (tag, value) in enumerate(blocks) if tag in {"h1", "h2"} and "[" in value and "]" in value), 0)
+    title = blocks[title_index][1] if blocks and "[" in blocks[title_index][1] else None
     if not title:
         title = next((value for tag, value in blocks if tag == "h2" and value not in {"DnD.su", "Бестиарий"}), "Существо")
     title = re.sub(r"\s*/\s*Бестиарий.*$", "", title).strip()
     bracketed = re.findall(r"\[([^]]+)\]", title)
-    name = re.sub(r"\s*\[[^]]+\]", "", title).strip()
+    name = title.split("[", 1)[0].strip()
     subtitle = bracketed[-1] if bracketed else ""
     labels = ("Класс Защиты", "Класс Доспеха", "Хиты", "Скорость", "Инициатива")
     details: list[dict] = []
+    source_code = title.rsplit("]", 1)[-1].strip() if "]" in title else ""
+    if source_code:
+        details.append({"label": "Источник", "value": source_code})
     sections: list[dict] = []
     current: dict | None = None
     summary = ""
-    stats: list[dict] = []
+    end_index = next((i for i in range(title_index + 1, len(blocks))
+                      if blocks[i][0] in {"h1", "h2", "h3"} and blocks[i][1] in {"Комментарии", "Галерея"}), len(blocks))
+    stat_end = next((i for i in range(title_index + 1, end_index)
+                     if blocks[i][0] in {"h2", "h3", "h4"}), end_index)
+    stats = parse_stats(blocks[title_index:stat_end])
     metrics: list[dict] = []
     slot_levels: list[int] = []
-    for index, (tag, value) in enumerate(blocks):
-        if value == title or value == name or value in {"Бестиарий", "DnD.su"}:
+    card_titles = {"Особенности", "Действия", "Бонусные действия", "Реакции", "Легендарные действия", "Мифические действия", "Действия логова"}
+    extra_labels = ("Спасброски", "Бонус мастерства", "Среда обитания", "Местность обитания", "Сокровища", "Снаряжение", "Источник")
+    for index in range(title_index, end_index):
+        tag, value = blocks[index]
+        if index == title_index or value in {"Бестиарий", "DnD.su"}:
             continue
-        if tag in {"h2", "h3"} and value in {"Особенности", "Действия", "Бонусные действия", "Реакции", "Легендарные действия"}:
+        if tag in {"h2", "h3", "h4"} and value in card_titles:
             current = {"id": "", "title": value, "kind": "cards", "items": []}
             sections.append(current)
             continue
-        if tag in {"h1", "h2", "h3"}:
-            current = None
+        if tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+            if summary:
+                current = {"id": "", "title": value, "kind": "info", "items": []}
+                sections.append(current)
+            continue
+        # 2014 traits precede Actions without a separate heading.
+        if current is None and summary and tag == "p" and (index in parser.names or ". " in value):
+            current = {"id": "", "title": "Особенности", "kind": "cards", "items": []}
+            sections.append(current)
+        if current and current["kind"] == "info":
+            if tag in {"p", "li", "tr"}:
+                current["items"].append({"label": "Строка таблицы" if tag == "tr" else "Текст", "value": parser.rich_blocks[index]})
             continue
         if current and tag == "p":
             heading = parser.names.get(index, "")
             if heading and value.startswith(heading):
-                description = parser.rich_blocks[index][len(heading):].lstrip(" .").strip()
+                description = parser.descriptions.get(index, parser.rich_blocks[index][len(heading):].lstrip(" .").strip())
                 separator = True
             else:
-                heading, separator, description = value.partition(" . ")
-                if not separator:
-                    heading, separator, description = value.partition(". ")
+                # Unnamed paragraphs (including sentences with periods) continue a named trait.
+                next_heading = next((i for i in range(index + 1, end_index) if blocks[i][0] in {"h1", "h2", "h3", "h4", "h5", "h6"}), end_index)
+                named_section = any(i in parser.names for i in range(index + 1, next_heading)
+                                    if blocks[i][0] == "p") or any(item.get("_named") for item in current["items"])
+                heading, separator, description = ("", "", value) if named_section else value.partition(". ")
             if separator:
                 tag_match = re.search(r"\((только [^)]+)\)", heading, flags=re.IGNORECASE)
                 usage_match = re.search(r"\((\d+)\s*/\s*день[^)]*\)", heading, flags=re.IGNORECASE)
-                title_text = re.sub(r"\s*\((?:только [^)]+|\d+\s*/\s*день[^)]*)\)", "", heading, flags=re.IGNORECASE).strip()
+                title_text = re.sub(r"\s*\((?:только [^)]+|\d+\s*/\s*день[^)]*)\)", "", heading, flags=re.IGNORECASE).strip(" .")
                 tags = [match for match in (tag_match.group(1) if tag_match else "", usage_match.group(0)[1:-1] if usage_match else "") if match]
                 ability = {"id": "", "title": title_text, "description": description.strip(), "tag": " · ".join(tags), "rolls": []}
+                ability["_named"] = index in parser.names
                 if usage_match:
                     ability["usesMax"] = int(usage_match.group(1))
                     ability["usesRemaining"] = ability["usesMax"]
                 current["items"].append(ability)
             elif current["items"]:
-                current["items"][-1]["description"] += "\n" + value
+                current["items"][-1]["description"] += "\n" + parser.rich_blocks[index]
+            else:
+                current["items"].append({"id": "", "title": current["title"], "description": parser.rich_blocks[index], "tag": "", "rolls": []})
             continue
-        if tag == "li" and not summary and re.match(r"^(Крошечный|Маленький|Средний|Большой|Огромный|Громадный)\b", value):
+        if current and tag in {"li", "tr"}:
+            if current["items"]:
+                current["items"][-1]["description"] += "\n" + parser.rich_blocks[index]
+            continue
+        if tag == "li" and not summary and re.match(r"^(Крошечн\w*|Маленьк\w*|Средн\w*|Больш\w*|Огромн\w*|Громадн\w*|Рой)\b", value):
             summary = value.replace(" ? ", " ")
-        if tag == "li" and "мод спас бросок" in value:
-            stats = [{"label": key, "score": int(score), "mod": int(mod), "save": int(save)}
-                     for key, score, mod, save in re.findall(r"(СИЛ|ЛОВ|ТЕЛ|ИНТ|МДР|ХАР)\s+(\d+)\s+([+-]\d+)\s+([+-]\d+)", value)]
-        if tag in {"li", "p", "td"}:
-            for label in labels + ("Навыки", "Иммунитеты к состояниям", "Иммунитеты к состоянию", "Иммунитеты к урону", "Иммунитет к состояниям", "Иммунитет к состоянию", "Иммунитет к урону", "Иммунитеты", "Иммунитет", "Уязвимости к урону", "Уязвимость к урону", "Уязвимости", "Уязвимость", "Чувства", "Языки", "Опасность", "Сопротивления урону", "Сопротивление к урону", "Сопротивление урону"):
+        if tag in {"li", "p", "tr"}:
+            for label in labels + extra_labels + ("Навыки", "Иммунитеты к состояниям", "Иммунитеты к состоянию", "Иммунитеты к урону", "Иммунитет к состояниям", "Иммунитет к состоянию", "Иммунитет к урону", "Иммунитеты", "Иммунитет", "Уязвимости к урону", "Уязвимость к урону", "Уязвимости", "Уязвимость", "Чувства", "Языки", "Опасность", "Сопротивления урону", "Сопротивление к урону", "Сопротивление урону"):
                 if value.startswith(label) and len(value) > len(label):
                     detail = value[len(label):].strip(" :—–")
                     if label == "Класс Защиты" and " Инициатива " in detail:
@@ -378,6 +453,7 @@ def parse_creature(html: str, source_url: str) -> dict:
     for sec in sections:
         if sec.get("kind") == "cards":
             for item in sec.get("items", []):
+                item.pop("_named", None)
                 rolls, uses_slot = parse_ability_rolls(item.get("description", ""))
                 if rolls:
                     item["rolls"] = rolls

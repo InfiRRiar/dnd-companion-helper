@@ -1,0 +1,356 @@
+{
+  "date": "2026-12-13",
+  "method": "Application HTTP downloader (NoRedirect, MAX_HTML, same User-Agent), 8-second timeout; 4 workers. Parsing success does not imply completeness.",
+  "results": [
+    {
+      "edition": "2014",
+      "name": "Гигантская человекообразная обезьяна",
+      "url": "https://dnd.su/bestiary/344-giant-ape/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Волшебный дракончик",
+      "url": "https://dnd.su/bestiary/152-faerie-dragon/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Штормовой великан",
+      "url": "https://dnd.su/bestiary/172-storm-giant/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Больная гигантская крыса",
+      "url": "https://dnd.su/bestiary/5642-diseased-giant-rat/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Серая слизь",
+      "url": "https://dnd.su/bestiary/257-gray-ooze/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Квадрон",
+      "url": "https://dnd.su/bestiary/241-quadrone/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Чёрная слизь",
+      "url": "https://dnd.su/bestiary/255-black-pudding/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Каменный великан",
+      "url": "https://dnd.su/bestiary/171-stone-giant/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Аболет",
+      "url": "https://dnd.su/bestiary/31-aboleth/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Серый слаад",
+      "url": "https://dnd.su/bestiary/292-gray-slaad/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Свежеватель разума",
+      "url": "https://dnd.su/bestiary/237-mind-flayer/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Священник",
+      "url": "https://dnd.su/bestiary/441-priest/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Дуэргар",
+      "url": "https://dnd.su/bestiary/140-duergar/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Бехолдер",
+      "url": "https://dnd.su/bestiary/43-beholder/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Земляной элементаль",
+      "url": "https://dnd.su/bestiary/142-earth-elemental/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Бормочущий ротовик",
+      "url": "https://dnd.su/bestiary/173-gibbering-mouther/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Гитцерай монах",
+      "url": "https://dnd.su/bestiary/176-githzerai-monk/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Гигантский осьминог",
+      "url": "https://dnd.su/bestiary/357-giant-octopus/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Гигантская куница",
+      "url": "https://dnd.su/bestiary/338-giant-weasel/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Мэйн",
+      "url": "https://dnd.su/bestiary/70-manes/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Молодой чёрный дракон",
+      "url": "https://dnd.su/bestiary/97-young-black-dragon/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Плащевик",
+      "url": "https://dnd.su/bestiary/55-cloaker/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Гигантская ядовитая змея",
+      "url": "https://dnd.su/bestiary/345-giant-poisonous-snake/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Они",
+      "url": "https://dnd.su/bestiary/254-oni/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2014",
+      "name": "Гигантская многоножка",
+      "url": "https://dnd.su/bestiary/341-giant-centipede/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Зверь Малара",
+      "url": "https://next.dnd.su/bestiary/29337-beast-of-malar/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Огненный великан",
+      "url": "https://next.dnd.su/bestiary/21305-fire-giant/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Каменный великан",
+      "url": "https://next.dnd.su/bestiary/21570-stone-giant/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Воздушный элементаль",
+      "url": "https://next.dnd.su/bestiary/21167-air-elemental/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Блуждающий огонёк",
+      "url": "https://next.dnd.su/bestiary/21628-will-o-wisp/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Драконочерепаха",
+      "url": "https://next.dnd.su/bestiary/21283-dragon-turtle/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Ускользающий зверь",
+      "url": "https://next.dnd.su/bestiary/21278-displacer-beast/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Земляной элементаль",
+      "url": "https://next.dnd.su/bestiary/21290-earth-elemental/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Ледяной великан",
+      "url": "https://next.dnd.su/bestiary/21313-frost-giant/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Водяной элементаль",
+      "url": "https://next.dnd.su/bestiary/21618-water-elemental/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Взрослый синий дракон",
+      "url": "https://next.dnd.su/bestiary/21158-adult-blue-dragon/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Вампир, предвестник ночи",
+      "url": "https://next.dnd.su/bestiary/21603-vampire-nightbringer/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Великан Лорвина",
+      "url": "https://next.dnd.su/bestiary/29215-lorwyn-giant/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Бескостный",
+      "url": "https://next.dnd.su/bestiary/31340-boneless/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Молодой серебряный дракон",
+      "url": "https://next.dnd.su/bestiary/21647-young-silver-dragon/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Теневой дракон",
+      "url": "https://next.dnd.su/bestiary/21546-shadow-dragon/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Облачный великан",
+      "url": "https://next.dnd.su/bestiary/21249-cloud-giant/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Дух конструкта",
+      "url": "https://next.dnd.su/bestiary/23384-construct-spirit/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Спектр",
+      "url": "https://next.dnd.su/bestiary/21557-specter/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Небесный зверь",
+      "url": "https://next.dnd.su/bestiary/20074-beast-of-the-sky/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Исчадие преисподней",
+      "url": "https://next.dnd.su/bestiary/21498-pit-fiend/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Тень",
+      "url": "https://next.dnd.su/bestiary/21547-shadow/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Холмовой великан",
+      "url": "https://next.dnd.su/bestiary/21395-hill-giant/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Полудракон",
+      "url": "https://next.dnd.su/bestiary/21388-half-dragon/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    },
+    {
+      "edition": "2024",
+      "name": "Духовная нага",
+      "url": "https://next.dnd.su/bestiary/21564-spirit-naga/",
+      "status": "fetch_failed",
+      "error": "TimeoutError: The read operation timed out"
+    }
+  ]
+}

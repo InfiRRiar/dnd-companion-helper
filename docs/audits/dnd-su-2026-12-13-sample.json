@@ -1,0 +1,564 @@
+{
+  "date": "2026-12-13",
+  "seed": 20261213,
+  "algorithm": "LCG (1664525, 1013904223, 2^32), Fisher–Yates; 2014 then 2024; each candidate pool sorted by URL",
+  "scope": "Random sample from search-indexed candidates, NOT a uniform sample of the entire bestiary. Original HTML review pending.",
+  "candidate_pools": {
+    "2014": [
+      {
+        "edition": "2014",
+        "name": "Дуэргар",
+        "url": "https://dnd.su/bestiary/140-duergar/"
+      },
+      {
+        "edition": "2014",
+        "name": "Земляной элементаль",
+        "url": "https://dnd.su/bestiary/142-earth-elemental/"
+      },
+      {
+        "edition": "2014",
+        "name": "Волшебный дракончик",
+        "url": "https://dnd.su/bestiary/152-faerie-dragon/"
+      },
+      {
+        "edition": "2014",
+        "name": "Облачный великан",
+        "url": "https://dnd.su/bestiary/167-cloud-giant/"
+      },
+      {
+        "edition": "2014",
+        "name": "Холмовой великан",
+        "url": "https://dnd.su/bestiary/170-hill-giant/"
+      },
+      {
+        "edition": "2014",
+        "name": "Каменный великан",
+        "url": "https://dnd.su/bestiary/171-stone-giant/"
+      },
+      {
+        "edition": "2014",
+        "name": "Штормовой великан",
+        "url": "https://dnd.su/bestiary/172-storm-giant/"
+      },
+      {
+        "edition": "2014",
+        "name": "Бормочущий ротовик",
+        "url": "https://dnd.su/bestiary/173-gibbering-mouther/"
+      },
+      {
+        "edition": "2014",
+        "name": "Гитцерай монах",
+        "url": "https://dnd.su/bestiary/176-githzerai-monk/"
+      },
+      {
+        "edition": "2014",
+        "name": "Свежеватель разума",
+        "url": "https://dnd.su/bestiary/237-mind-flayer/"
+      },
+      {
+        "edition": "2014",
+        "name": "Квадрон",
+        "url": "https://dnd.su/bestiary/241-quadrone/"
+      },
+      {
+        "edition": "2014",
+        "name": "Они",
+        "url": "https://dnd.su/bestiary/254-oni/"
+      },
+      {
+        "edition": "2014",
+        "name": "Чёрная слизь",
+        "url": "https://dnd.su/bestiary/255-black-pudding/"
+      },
+      {
+        "edition": "2014",
+        "name": "Серая слизь",
+        "url": "https://dnd.su/bestiary/257-gray-ooze/"
+      },
+      {
+        "edition": "2014",
+        "name": "Серый слаад",
+        "url": "https://dnd.su/bestiary/292-gray-slaad/"
+      },
+      {
+        "edition": "2014",
+        "name": "Смертельный слаад",
+        "url": "https://dnd.su/bestiary/293-death-slaad/"
+      },
+      {
+        "edition": "2014",
+        "name": "Суккуб / Инкуб",
+        "url": "https://dnd.su/bestiary/299-succubus-incubus/"
+      },
+      {
+        "edition": "2014",
+        "name": "Аболет",
+        "url": "https://dnd.su/bestiary/31-aboleth/"
+      },
+      {
+        "edition": "2014",
+        "name": "Гигантская куница",
+        "url": "https://dnd.su/bestiary/338-giant-weasel/"
+      },
+      {
+        "edition": "2014",
+        "name": "Гигантская многоножка",
+        "url": "https://dnd.su/bestiary/341-giant-centipede/"
+      },
+      {
+        "edition": "2014",
+        "name": "Гигантская человекообразная обезьяна",
+        "url": "https://dnd.su/bestiary/344-giant-ape/"
+      },
+      {
+        "edition": "2014",
+        "name": "Гигантская ядовитая змея",
+        "url": "https://dnd.su/bestiary/345-giant-poisonous-snake/"
+      },
+      {
+        "edition": "2014",
+        "name": "Гигантский осьминог",
+        "url": "https://dnd.su/bestiary/357-giant-octopus/"
+      },
+      {
+        "edition": "2014",
+        "name": "Бехолдер",
+        "url": "https://dnd.su/bestiary/43-beholder/"
+      },
+      {
+        "edition": "2014",
+        "name": "Священник",
+        "url": "https://dnd.su/bestiary/441-priest/"
+      },
+      {
+        "edition": "2014",
+        "name": "Плащевик",
+        "url": "https://dnd.su/bestiary/55-cloaker/"
+      },
+      {
+        "edition": "2014",
+        "name": "Больная гигантская крыса",
+        "url": "https://dnd.su/bestiary/5642-diseased-giant-rat/"
+      },
+      {
+        "edition": "2014",
+        "name": "Дретч",
+        "url": "https://dnd.su/bestiary/66-dretch/"
+      },
+      {
+        "edition": "2014",
+        "name": "Мэйн",
+        "url": "https://dnd.su/bestiary/70-manes/"
+      },
+      {
+        "edition": "2014",
+        "name": "Молодой чёрный дракон",
+        "url": "https://dnd.su/bestiary/97-young-black-dragon/"
+      }
+    ],
+    "2024": [
+      {
+        "edition": "2024",
+        "name": "Земной зверь",
+        "url": "https://next.dnd.su/bestiary/20072-beast-of-the-land/"
+      },
+      {
+        "edition": "2024",
+        "name": "Небесный зверь",
+        "url": "https://next.dnd.su/bestiary/20074-beast-of-the-sky/"
+      },
+      {
+        "edition": "2024",
+        "name": "Дух феи",
+        "url": "https://next.dnd.su/bestiary/20936-fey-spirit/"
+      },
+      {
+        "edition": "2024",
+        "name": "Взрослый синий дракон",
+        "url": "https://next.dnd.su/bestiary/21158-adult-blue-dragon/"
+      },
+      {
+        "edition": "2024",
+        "name": "Воздушный элементаль",
+        "url": "https://next.dnd.su/bestiary/21167-air-elemental/"
+      },
+      {
+        "edition": "2024",
+        "name": "Арканалот",
+        "url": "https://next.dnd.su/bestiary/21187-arcanaloth/"
+      },
+      {
+        "edition": "2024",
+        "name": "Облачный великан",
+        "url": "https://next.dnd.su/bestiary/21249-cloud-giant/"
+      },
+      {
+        "edition": "2024",
+        "name": "Ускользающий зверь",
+        "url": "https://next.dnd.su/bestiary/21278-displacer-beast/"
+      },
+      {
+        "edition": "2024",
+        "name": "Драконочерепаха",
+        "url": "https://next.dnd.su/bestiary/21283-dragon-turtle/"
+      },
+      {
+        "edition": "2024",
+        "name": "Земляной элементаль",
+        "url": "https://next.dnd.su/bestiary/21290-earth-elemental/"
+      },
+      {
+        "edition": "2024",
+        "name": "Огненный элементаль",
+        "url": "https://next.dnd.su/bestiary/21304-fire-elemental/"
+      },
+      {
+        "edition": "2024",
+        "name": "Огненный великан",
+        "url": "https://next.dnd.su/bestiary/21305-fire-giant/"
+      },
+      {
+        "edition": "2024",
+        "name": "Ледяной великан",
+        "url": "https://next.dnd.su/bestiary/21313-frost-giant/"
+      },
+      {
+        "edition": "2024",
+        "name": "Гладиатор",
+        "url": "https://next.dnd.su/bestiary/21360-gladiator/"
+      },
+      {
+        "edition": "2024",
+        "name": "Полудракон",
+        "url": "https://next.dnd.su/bestiary/21388-half-dragon/"
+      },
+      {
+        "edition": "2024",
+        "name": "Холмовой великан",
+        "url": "https://next.dnd.su/bestiary/21395-hill-giant/"
+      },
+      {
+        "edition": "2024",
+        "name": "Исчадие преисподней",
+        "url": "https://next.dnd.su/bestiary/21498-pit-fiend/"
+      },
+      {
+        "edition": "2024",
+        "name": "Теневой дракон",
+        "url": "https://next.dnd.su/bestiary/21546-shadow-dragon/"
+      },
+      {
+        "edition": "2024",
+        "name": "Тень",
+        "url": "https://next.dnd.su/bestiary/21547-shadow/"
+      },
+      {
+        "edition": "2024",
+        "name": "Спектр",
+        "url": "https://next.dnd.su/bestiary/21557-specter/"
+      },
+      {
+        "edition": "2024",
+        "name": "Духовная нага",
+        "url": "https://next.dnd.su/bestiary/21564-spirit-naga/"
+      },
+      {
+        "edition": "2024",
+        "name": "Каменный великан",
+        "url": "https://next.dnd.su/bestiary/21570-stone-giant/"
+      },
+      {
+        "edition": "2024",
+        "name": "Вампир, предвестник ночи",
+        "url": "https://next.dnd.su/bestiary/21603-vampire-nightbringer/"
+      },
+      {
+        "edition": "2024",
+        "name": "Водяной элементаль",
+        "url": "https://next.dnd.su/bestiary/21618-water-elemental/"
+      },
+      {
+        "edition": "2024",
+        "name": "Блуждающий огонёк",
+        "url": "https://next.dnd.su/bestiary/21628-will-o-wisp/"
+      },
+      {
+        "edition": "2024",
+        "name": "Молодой серебряный дракон",
+        "url": "https://next.dnd.su/bestiary/21647-young-silver-dragon/"
+      },
+      {
+        "edition": "2024",
+        "name": "Дух конструкта",
+        "url": "https://next.dnd.su/bestiary/23384-construct-spirit/"
+      },
+      {
+        "edition": "2024",
+        "name": "Великан Лорвина",
+        "url": "https://next.dnd.su/bestiary/29215-lorwyn-giant/"
+      },
+      {
+        "edition": "2024",
+        "name": "Зверь Малара",
+        "url": "https://next.dnd.su/bestiary/29337-beast-of-malar/"
+      },
+      {
+        "edition": "2024",
+        "name": "Бескостный",
+        "url": "https://next.dnd.su/bestiary/31340-boneless/"
+      }
+    ]
+  },
+  "selected": [
+    {
+      "edition": "2014",
+      "name": "Гигантская человекообразная обезьяна",
+      "url": "https://dnd.su/bestiary/344-giant-ape/"
+    },
+    {
+      "edition": "2014",
+      "name": "Волшебный дракончик",
+      "url": "https://dnd.su/bestiary/152-faerie-dragon/"
+    },
+    {
+      "edition": "2014",
+      "name": "Штормовой великан",
+      "url": "https://dnd.su/bestiary/172-storm-giant/"
+    },
+    {
+      "edition": "2014",
+      "name": "Больная гигантская крыса",
+      "url": "https://dnd.su/bestiary/5642-diseased-giant-rat/"
+    },
+    {
+      "edition": "2014",
+      "name": "Серая слизь",
+      "url": "https://dnd.su/bestiary/257-gray-ooze/"
+    },
+    {
+      "edition": "2014",
+      "name": "Квадрон",
+      "url": "https://dnd.su/bestiary/241-quadrone/"
+    },
+    {
+      "edition": "2014",
+      "name": "Чёрная слизь",
+      "url": "https://dnd.su/bestiary/255-black-pudding/"
+    },
+    {
+      "edition": "2014",
+      "name": "Каменный великан",
+      "url": "https://dnd.su/bestiary/171-stone-giant/"
+    },
+    {
+      "edition": "2014",
+      "name": "Аболет",
+      "url": "https://dnd.su/bestiary/31-aboleth/"
+    },
+    {
+      "edition": "2014",
+      "name": "Серый слаад",
+      "url": "https://dnd.su/bestiary/292-gray-slaad/"
+    },
+    {
+      "edition": "2014",
+      "name": "Свежеватель разума",
+      "url": "https://dnd.su/bestiary/237-mind-flayer/"
+    },
+    {
+      "edition": "2014",
+      "name": "Священник",
+      "url": "https://dnd.su/bestiary/441-priest/"
+    },
+    {
+      "edition": "2014",
+      "name": "Дуэргар",
+      "url": "https://dnd.su/bestiary/140-duergar/"
+    },
+    {
+      "edition": "2014",
+      "name": "Бехолдер",
+      "url": "https://dnd.su/bestiary/43-beholder/"
+    },
+    {
+      "edition": "2014",
+      "name": "Земляной элементаль",
+      "url": "https://dnd.su/bestiary/142-earth-elemental/"
+    },
+    {
+      "edition": "2014",
+      "name": "Бормочущий ротовик",
+      "url": "https://dnd.su/bestiary/173-gibbering-mouther/"
+    },
+    {
+      "edition": "2014",
+      "name": "Гитцерай монах",
+      "url": "https://dnd.su/bestiary/176-githzerai-monk/"
+    },
+    {
+      "edition": "2014",
+      "name": "Гигантский осьминог",
+      "url": "https://dnd.su/bestiary/357-giant-octopus/"
+    },
+    {
+      "edition": "2014",
+      "name": "Гигантская куница",
+      "url": "https://dnd.su/bestiary/338-giant-weasel/"
+    },
+    {
+      "edition": "2014",
+      "name": "Мэйн",
+      "url": "https://dnd.su/bestiary/70-manes/"
+    },
+    {
+      "edition": "2014",
+      "name": "Молодой чёрный дракон",
+      "url": "https://dnd.su/bestiary/97-young-black-dragon/"
+    },
+    {
+      "edition": "2014",
+      "name": "Плащевик",
+      "url": "https://dnd.su/bestiary/55-cloaker/"
+    },
+    {
+      "edition": "2014",
+      "name": "Гигантская ядовитая змея",
+      "url": "https://dnd.su/bestiary/345-giant-poisonous-snake/"
+    },
+    {
+      "edition": "2014",
+      "name": "Они",
+      "url": "https://dnd.su/bestiary/254-oni/"
+    },
+    {
+      "edition": "2014",
+      "name": "Гигантская многоножка",
+      "url": "https://dnd.su/bestiary/341-giant-centipede/"
+    },
+    {
+      "edition": "2024",
+      "name": "Зверь Малара",
+      "url": "https://next.dnd.su/bestiary/29337-beast-of-malar/"
+    },
+    {
+      "edition": "2024",
+      "name": "Огненный великан",
+      "url": "https://next.dnd.su/bestiary/21305-fire-giant/"
+    },
+    {
+      "edition": "2024",
+      "name": "Каменный великан",
+      "url": "https://next.dnd.su/bestiary/21570-stone-giant/"
+    },
+    {
+      "edition": "2024",
+      "name": "Воздушный элементаль",
+      "url": "https://next.dnd.su/bestiary/21167-air-elemental/"
+    },
+    {
+      "edition": "2024",
+      "name": "Блуждающий огонёк",
+      "url": "https://next.dnd.su/bestiary/21628-will-o-wisp/"
+    },
+    {
+      "edition": "2024",
+      "name": "Драконочерепаха",
+      "url": "https://next.dnd.su/bestiary/21283-dragon-turtle/"
+    },
+    {
+      "edition": "2024",
+      "name": "Ускользающий зверь",
+      "url": "https://next.dnd.su/bestiary/21278-displacer-beast/"
+    },
+    {
+      "edition": "2024",
+      "name": "Земляной элементаль",
+      "url": "https://next.dnd.su/bestiary/21290-earth-elemental/"
+    },
+    {
+      "edition": "2024",
+      "name": "Ледяной великан",
+      "url": "https://next.dnd.su/bestiary/21313-frost-giant/"
+    },
+    {
+      "edition": "2024",
+      "name": "Водяной элементаль",
+      "url": "https://next.dnd.su/bestiary/21618-water-elemental/"
+    },
+    {
+      "edition": "2024",
+      "name": "Взрослый синий дракон",
+      "url": "https://next.dnd.su/bestiary/21158-adult-blue-dragon/"
+    },
+    {
+      "edition": "2024",
+      "name": "Вампир, предвестник ночи",
+      "url": "https://next.dnd.su/bestiary/21603-vampire-nightbringer/"
+    },
+    {
+      "edition": "2024",
+      "name": "Великан Лорвина",
+      "url": "https://next.dnd.su/bestiary/29215-lorwyn-giant/"
+    },
+    {
+      "edition": "2024",
+      "name": "Бескостный",
+      "url": "https://next.dnd.su/bestiary/31340-boneless/"
+    },
+    {
+      "edition": "2024",
+      "name": "Молодой серебряный дракон",
+      "url": "https://next.dnd.su/bestiary/21647-young-silver-dragon/"
+    },
+    {
+      "edition": "2024",
+      "name": "Теневой дракон",
+      "url": "https://next.dnd.su/bestiary/21546-shadow-dragon/"
+    },
+    {
+      "edition": "2024",
+      "name": "Облачный великан",
+      "url": "https://next.dnd.su/bestiary/21249-cloud-giant/"
+    },
+    {
+      "edition": "2024",
+      "name": "Дух конструкта",
+      "url": "https://next.dnd.su/bestiary/23384-construct-spirit/"
+    },
+    {
+      "edition": "2024",
+      "name": "Спектр",
+      "url": "https://next.dnd.su/bestiary/21557-specter/"
+    },
+    {
+      "edition": "2024",
+      "name": "Небесный зверь",
+      "url": "https://next.dnd.su/bestiary/20074-beast-of-the-sky/"
+    },
+    {
+      "edition": "2024",
+      "name": "Исчадие преисподней",
+      "url": "https://next.dnd.su/bestiary/21498-pit-fiend/"
+    },
+    {
+      "edition": "2024",
+      "name": "Тень",
+      "url": "https://next.dnd.su/bestiary/21547-shadow/"
+    },
+    {
+      "edition": "2024",
+      "name": "Холмовой великан",
+      "url": "https://next.dnd.su/bestiary/21395-hill-giant/"
+    },
+    {
+      "edition": "2024",
+      "name": "Полудракон",
+      "url": "https://next.dnd.su/bestiary/21388-half-dragon/"
+    },
+    {
+      "edition": "2024",
+      "name": "Духовная нага",
+      "url": "https://next.dnd.su/bestiary/21564-spirit-naga/"
+    }
+  ]
+}
